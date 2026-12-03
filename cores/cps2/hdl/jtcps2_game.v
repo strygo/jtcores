@@ -65,7 +65,11 @@ wire [19:0] rom1_addr, rom0_addr;
 `ifdef CPS2_SCREXT
 wire        rom1_ext;
 `endif
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+wire [ 3:0] rom0_bank;
+wire [ 1:0] gfx_oram_ext;
+wire        obj_ext;
+`elsif CPS2_OBJEXT
 wire [ 2:0] rom0_bank;
 wire        gfx_oram_ext, obj_ext;
 `else

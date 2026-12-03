@@ -49,7 +49,10 @@ module jtcps2_objram(
     input    [ 1:0] dsn,
     input    [15:0] oram_din,
     input    [13:1] main_addr,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    input    [ 1:0] ext_din,   // graphics selector stored with every entry word written
+    output   [ 1:0] obj_ext,
+`elsif CPS2_OBJEXT
     input           ext_din,   // extension bit stored with every entry word written
     output          obj_ext,
 `endif
@@ -177,14 +180,22 @@ jtframe_dual_ram16 #(.AW(AW-2)) u_attr(
 // any word (or byte) of the entry stores ext_din; cleared with x/y on reset.
 wire we_ext = cs & ~&dsn;
 
+`ifdef CPS2_GFX96
+jtframe_dual_ram #(.DW(2),.AW(AW-2)) u_ext(
+`else
 jtframe_dual_ram #(.DW(1),.AW(AW-2)) u_ext(
+`endif
     .clk0       ( clk_cpu      ),
     .data0      ( ext_din      ),
     .addr0      ( wr_addr      ),
     .we0        ( we_ext       ),
     .q0         (              ),
     .clk1       ( clk_gfx      ),
+`ifdef CPS2_GFX96
+    .data1      ( 2'b0         ),
+`else
     .data1      ( 1'b0         ),
+`endif
     .addr1      ( amux         ),
     .we1        ( asel         ),
     .q1         ( obj_ext      )

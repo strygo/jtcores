@@ -97,7 +97,11 @@ module jtcps1_sdram #( parameter
 `endif
 `ifdef CPS2_OBJEXT
     output          cps2_obj_ext,  // image declares the object extension slice
+`ifdef CPS2_GFX96
+    output   [ 1:0] gfx_oram_ext,  // graphics selector of the object entry the frame copy is reading
+`else
     output          gfx_oram_ext,  // extension bit of the object entry the frame copy is reading
+`endif
 `endif
     output   [15:0] main_rom_data,
 
@@ -152,7 +156,9 @@ module jtcps1_sdram #( parameter
     output          rom1_ok,
 
     input    [19:0] rom0_addr,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    input    [ 3:0] rom0_bank,  // {graphics selector[1:0], y[14:13]}
+`elsif CPS2_OBJEXT
     input    [ 2:0] rom0_bank,  // {extension bit, y[14:13]}
 `else
     input    [ 1:0] rom0_bank,
@@ -327,6 +333,18 @@ wire [23:0] pcm_flat = { pcm_addr[23] & cps2_qsnd_ext, pcm_addr[22:0] };
 `endif
 `endif
 
+`ifdef CPS2_GFX96
+`ifndef CPS2_GFX64
+    `CPS2_GFX96_requires_CPS2_GFX64
+`endif
+wire        cps2_gfx96; // image declares the experimental 96 MiB graphics profile
+`ifndef JTFRAME_BA1_LEN
+    // Plane 2 shares the 64-bit DOUBLE object slot of banks 2/3, so bank 1
+    // must be built with 64-bit bursts (JTFRAME_BA1_LEN=64).
+    `CPS2_GFX96_requires_JTFRAME_BA1_LEN_64
+`endif
+`endif
+
 jtcps1_prom_we #(
     .CPS        ( CPS           ),
     .REGSIZE    ( REGSIZE       ),
@@ -357,6 +375,9 @@ jtcps1_prom_we #(
 `ifdef CPS2_GFX64
     .cps2_gfx_full   ( cps2_gfx_full ),
 `endif
+`endif
+`ifdef CPS2_GFX96
+    .cps2_gfx96      ( cps2_gfx96    ),
 `endif
     .clk            ( clk           ),
     .ioctl_rom      ( ioctl_rom     ),
@@ -394,28 +415,64 @@ jtcps1_prom_we #(
 reg  [10:0] objext_clr = 0;
 wire        objext_we  = rst | (main_oram_cs & ~main_rnw & ~&dsn);
 wire [10:0] objext_wa  = rst ? objext_clr : {main_ram_addr[15]^obank, main_ram_addr[12:3]};
+`ifdef CPS2_GFX96
+// Experimental 96 MiB profile: CPU A13 (a mirror line of the object window)
+// is the selector's high bit, so each entry selects graphics plane 0..3 by
+// the alias it was last written through. Plane 2 is SDRAM bank 1; plane 3
+// has no memory and draws transparent. Without the profile A13 stores 0.
+wire [ 1:0] objext_din = {~rst & main_ram_addr[13] & cps2_gfx96, ~rst & main_ram_addr[14] & cps2_obj_ext};
+wire [ 1:0] objext_q;
+
+assign gfx_oram_ext = objext_q & {cps2_gfx96, cps2_obj_ext};
+`else
 wire        objext_din = ~rst & main_ram_addr[14] & cps2_obj_ext;
 wire        objext_q;
 
 assign gfx_oram_ext = objext_q & cps2_obj_ext;
+`endif
 
 always @(posedge clk) objext_clr <= rst ? objext_clr+1'd1 : 11'd0;
 
+`ifdef CPS2_GFX96
+jtframe_dual_ram #(.DW(2),.AW(11)) u_objext(
+`else
 jtframe_dual_ram #(.DW(1),.AW(11)) u_objext(
+`endif
     .clk0   ( clk           ),
     .data0  ( objext_din    ),
     .addr0  ( objext_wa     ),
     .we0    ( objext_we     ),
     .q0     (               ),
     .clk1   ( clk_gfx       ),
+`ifdef CPS2_GFX96
+    .data1  ( 2'b0          ),
+`else
     .data1  ( 1'b0          ),
+`endif
     .addr1  ( { gfx_oram_addr[12], gfx_oram_addr[11:2] } ),
     .we1    ( 1'b0          ),
     .q1     ( objext_q      )
 );
 `endif
 
+`ifdef CPS2_GFX96
+// Experimental 96 MiB profile. The QSound sample library moves to bank-0
+// bytes 16..32 MiB (slot 5, the lowest priority: the DSP clock waits for
+// its data), so the whole of bank 1 holds graphics plane 2 (library bytes
+// 64..96 MiB). Without the profile slot 5 is never requested and bank 1
+// serves the samples exactly as before.
+wire        objgfx_cs2, objgfx_ok2;
+wire [31:0] objgfx_dout2;
+wire [SDRAMW-1:0] cps2_gfx2;
+wire        pcm0_ok, pcm1_ok;
+wire [ 7:0] pcm0_data, pcm1_data;
+assign pcm_ok   = cps2_gfx96 ? pcm0_ok   : pcm1_ok;
+assign pcm_data = cps2_gfx96 ? pcm0_data : pcm1_data;
+
+jtcps2_ram1_6slots #(
+`else
 jtframe_ram1_5slots #(
+`endif
     .SDRAMW      ( SDRAMW        ),
     .SLOT0_ERASE (  1            ),
     .SLOT0_AW    ( 20            ), // Main CPU RAM
@@ -442,6 +499,10 @@ jtframe_ram1_5slots #(
 
     .SLOT4_AW    ( Z80_AW        ), // Sound CPU
     .SLOT4_DW    (  8            ),
+`ifdef CPS2_GFX96
+    .SLOT5_AW    ( 25            ), // QSound samples under the 96 MiB profile
+    .SLOT5_DW    (  8            ),
+`endif
     .SLOT4_OFFSET(  SND_OFFSET   )
 ) u_bank0 (
     .rst         ( rst           ),
@@ -458,6 +519,13 @@ jtframe_ram1_5slots #(
     .slot3_clr   ( 1'b0          ),
     .slot4_cs    ( snd_cs        ),
     .slot4_clr   ( 1'b0          ),
+`ifdef CPS2_GFX96
+    .slot5_cs    ( pcm_cs & cps2_gfx96 ),
+    .slot5_clr   ( 1'b0          ),
+    .slot5_ok    ( pcm0_ok       ),
+    .slot5_addr  ( {1'b1, pcm_flat[23:0]} ),
+    .slot5_dout  ( pcm0_data     ),
+`endif
 
     .slot0_ok    ( main_ram_ok   ),
     .slot1_ok    ( vram_dma_ok   ),
@@ -493,6 +561,29 @@ jtframe_ram1_5slots #(
     .data_read   ( data_read     )
 );
 
+`ifdef CPS2_GFX96
+jtframe_rom_2slots #(
+    .SDRAMW      ( SDRAMW        ),
+    .SLOT0_AW    ( PCM_AW        ), // PCM, without the 96 MiB profile
+    .SLOT0_DW    (  8            ),
+    .SLOT1_AW    ( SDRAMW        ), // Obj plane 2, with it
+    .SLOT1_DW    ( 32            ),
+    .SLOT1_DOUBLE( 1             ),
+    .SLOT1_LATCH ( OBJ_LATCH     )
+) u_bank1 (
+    .rst         ( rst           ),
+    .clk         ( clk           ),
+
+    .slot0_cs    ( pcm_cs & ~cps2_gfx96 ),
+    .slot0_ok    ( pcm1_ok       ),
+    .slot0_addr  ( pcm_flat      ),
+    .slot0_dout  ( pcm1_data     ),
+
+    .slot1_cs    ( objgfx_cs2    ),
+    .slot1_ok    ( objgfx_ok2    ),
+    .slot1_addr  ( cps2_gfx2     ),
+    .slot1_dout  ( objgfx_dout2  ),
+`else
 jtframe_rom_1slot #(
     .SDRAMW      ( SDRAMW        ),
     .SLOT0_AW    ( PCM_AW        ), // PCM
@@ -509,6 +600,7 @@ jtframe_rom_1slot #(
     .slot0_addr  ( pcm_addr      ),
 `endif
     .slot0_dout  ( pcm_data      ),
+`endif
 
     .sdram_addr  ( ba1_addr      ),
     .sdram_rd    ( ba_rd[1]      ),
@@ -528,6 +620,25 @@ wire [31:0] objgfx_dout0, objgfx_dout1;
     // at bank 2 bytes 16..24 MiB (image graphics offsets 32..40 MiB). ext=1
     // with bank bits != 00 is reserved for the 64 MiB library: it draws
     // transparent without an SDRAM access. Capability off: stock mapping.
+`ifdef CPS2_GFX96
+    // Selector {rom0_bank[3], rom0_bank[2]}: planes 0 and 1 keep the 64 MiB
+    // mapping in banks 2/3; plane 2 reads bank 1 with the 8 MiB bank bits on
+    // top; plane 3 has no memory and draws transparent without an access.
+    wire plane2    = rom0_bank[3] & ~rom0_bank[2] & cps2_gfx96;
+    wire ext_sel   = rom0_bank[2] & cps2_obj_ext & ~rom0_bank[3];
+    wire ext_blank = (ext_sel & |rom0_bank[1:0] & ~cps2_gfx_full) |
+                     (rom0_bank[3] & (rom0_bank[2] | ~cps2_gfx96));
+    assign objgfx_cs  = {2{rom0_cs & ~ext_blank & ~plane2}} & { rom0_bank[0], ~rom0_bank[0] };
+    assign objgfx_cs2 = rom0_cs & ~ext_blank & plane2;
+    assign cps2_gfx0  = { ext_sel, rom0_bank[1], gfx0_addr };
+    assign cps2_gfx2  = { rom0_bank[1], rom0_bank[0], gfx0_addr };
+
+    always @(*) begin
+        rom0_ok   = ext_blank ? 1'b1 : plane2 ? objgfx_ok2 : (rom0_bank[0] ? objgfx_ok[1] : objgfx_ok[0]);
+        rom0_data = ext_blank ? 32'hffff_ffff : plane2 ? objgfx_dout2 :
+                    (rom0_bank[0] ? objgfx_dout1 : objgfx_dout0);
+    end
+`else
     wire ext_sel   = rom0_bank[2] & cps2_obj_ext;
 `ifdef CPS2_GFX64
     // All eight native 8 MiB banks under the development full-range marker.
@@ -543,6 +654,7 @@ wire [31:0] objgfx_dout0, objgfx_dout1;
         rom0_ok   = ext_blank ? 1'b1 : (rom0_bank[0] ? objgfx_ok[1] : objgfx_ok[0]);
         rom0_data = ext_blank ? 32'hffff_ffff : (rom0_bank[0] ? objgfx_dout1 : objgfx_dout0);
     end
+`endif
 `else
     assign objgfx_cs = {2{rom0_cs}} & { rom0_bank[0], ~rom0_bank[0] };
     assign cps2_gfx0 = { rom0_bank[1], gfx0_addr };

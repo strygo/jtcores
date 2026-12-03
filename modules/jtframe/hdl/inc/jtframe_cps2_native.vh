@@ -162,3 +162,38 @@ function [7:0] native_expected_size;
     end
 endfunction
 `endif
+
+`ifdef CPS2_GFX96
+`ifndef CPS2_Z80_1M
+    `CPS2_GFX96_requires_CPS2_Z80_1M
+`endif
+// Experimental 96 MiB graphics profile, identity version 4 (header byte 14
+// and the C2EX version). The layout is the 16 MiB sample one with a 96 MiB
+// graphics region: the region starts are unchanged, the graphics length is
+// 0x06000000 and the native end moves by 32 MiB. The loader places the
+// samples in SDRAM bank 0 (bytes 16..32 MiB) and graphics bytes 64..96 MiB
+// in bank 1. It composes with the Z80 and 12 MiB program profiles; a gfx96
+// image never declares 32 MiB of samples.
+localparam [26:0] GFX96_EXTRA = 27'h2000000;
+function [7:0] native_expected_gfx;
+    input [6:0] address;
+    input wide;
+    input [1:0] z80_size;
+    input prg12;
+    input gfx96;
+    reg [31:0] word_value;
+    integer lane;
+    begin
+        for(lane=0;lane<4;lane=lane+1)
+            word_value[lane*8+:8]=native_expected_size({address[6:2],2'b00}+lane[6:0],wide&~gfx96,z80_size,prg12);
+        if(gfx96) case(address[6:2])
+            5'd3:  word_value=32'h07043243;
+            5'd17: word_value=32'h00400004;
+            5'd27: word_value=32'h06000000;
+            5'd28: word_value=word_value+32'h02000000;
+            default: ;
+        endcase
+        native_expected_gfx=word_value[{address[1:0],3'b000}+:8];
+    end
+endfunction
+`endif

@@ -37,7 +37,9 @@ module jtcps2_obj(
     output             oram_clr,
     output             oram_cs,
     input      [15:0]  oram_data,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    input      [ 1:0]  oram_ext,   // graphics selector of the entry being copied
+`elsif CPS2_OBJEXT
     input              oram_ext,   // extension bit of the entry being copied
 `endif
 
@@ -49,7 +51,9 @@ module jtcps2_obj(
     input      [ 8:0]  hdump,
 
     output     [19:0]  rom_addr,    // up to 1 MB
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    output     [ 3:0]  rom_bank,    // {graphics selector, y[14:13]}
+`elsif CPS2_OBJEXT
     output     [ 2:0]  rom_bank,    // {extension bit, y[14:13]}
 `else
     output     [ 1:0]  rom_bank,
@@ -65,7 +69,10 @@ module jtcps2_obj(
 wire [15:0] dr_code, dr_attr;
 wire [ 8:0] dr_hpos;
 wire [ 2:0] dr_prio, buf_prio;
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+wire [ 3:0] dr_bank;
+wire [ 1:0] obj_ext;
+`elsif CPS2_OBJEXT
 wire [ 2:0] dr_bank;
 wire        obj_ext;
 `else

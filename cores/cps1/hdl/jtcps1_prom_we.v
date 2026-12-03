@@ -72,6 +72,9 @@ parameter [ 5:0] CFG_BYTE   =6'd39  // location of the byte with encoder informa
 `ifdef CPS2_PRG12
     ,output reg         cps2_prog_ext2 = 0
 `endif
+`ifdef CPS2_GFX96
+    ,output reg         cps2_gfx96 = 0
+`endif
 `endif
 `endif
 `ifdef CPS2_GFX64
@@ -100,6 +103,20 @@ wire native_early_prg = 1'b0;
 wire [1:0] native_dout_z80 = ioctl_dout==(native_large_prg ? 8'h34 : 8'h24) ? 2'd2 :
                              ioctl_dout==(native_large_prg ? 8'h32 : 8'h22) ? 2'd1 : 2'd0;
 wire [1:0] native_early_z80 = ioctl_addr==3 ? native_dout_z80 : native_z80_size;
+`ifdef CPS2_GFX96
+// Version 4 at header byte 14: 16 MiB samples in bank 0, 96 MiB graphics.
+reg native_gfx96=0;
+wire native_early_gfx96 = ioctl_addr==14 ? ioctl_dout==4 : native_gfx96;
+wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
+                         (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
+                         (native_large_prg ? 27'h400000 : 27'd0) +
+                         (native_gfx96 ? GFX96_EXTRA : 27'd0);
+wire native_early_wide = ioctl_addr==14 ? ioctl_dout==3 : native_sample32;
+wire native_header_match = ioctl_addr<8 ?
+    (ioctl_dout==native_expected_size(ioctl_addr[6:0],0,native_early_z80,native_early_prg) ||
+     ioctl_dout==native_expected_size(ioctl_addr[6:0],1,native_early_z80,native_early_prg)) :
+    ioctl_dout==native_expected_gfx(ioctl_addr[6:0],native_early_wide,native_z80_size,native_large_prg,native_early_gfx96);
+`else
 wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
                          (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
                          (native_large_prg ? 27'h400000 : 27'd0);
@@ -108,6 +125,7 @@ wire native_header_match = ioctl_addr<8 ?
     (ioctl_dout==native_expected_size(ioctl_addr[6:0],0,native_early_z80,native_early_prg) ||
      ioctl_dout==native_expected_size(ioctl_addr[6:0],1,native_early_z80,native_early_prg)) :
     ioctl_dout==native_expected_size(ioctl_addr[6:0],native_early_wide,native_z80_size,native_large_prg);
+`endif
 wire [15:0] native_delta = (native_z80_size==2'd2 ? 16'h0300 : native_z80_size==2'd1 ? 16'h0100 : 16'd0) +
                            (native_large_prg ? 16'h1000 : 16'd0);
 wire native_mirror_ok = snd_start==(native_large_prg ? 16'h3000 : 16'h2000) && pcm_start==16'h2100+native_delta &&
@@ -122,16 +140,26 @@ always @(posedge clk) begin
 `ifdef CPS2_PRG12
         cps2_prog_ext2<=0;
 `endif
+`ifdef CPS2_GFX96
+        native_gfx96<=0;
+        cps2_gfx96<=0;
+`endif
     end else begin
 `ifdef CPS2_PRG12
         if(ioctl_wr && ioctl_rom && !ioctl_ram && ioctl_addr==1) native_large_prg<=ioctl_dout==8'h30;
 `endif
         if(ioctl_wr && ioctl_rom && !ioctl_ram && ioctl_addr==3) native_z80_size<=native_dout_z80;
+`ifdef CPS2_GFX96
+        if(ioctl_wr && ioctl_rom && !ioctl_ram && ioctl_addr==14) native_gfx96<=ioctl_dout==4;
+`endif
         if(native_finish && !ioctl_rom && !native_bad && (!prog_we || prog_rdy)) begin
             cps2_z80_ext<=native_z80_size!=2'd0;
             cps2_z80_1m<=native_z80_size==2'd2;
 `ifdef CPS2_PRG12
             cps2_prog_ext2<=native_large_prg;
+`endif
+`ifdef CPS2_GFX96
+            cps2_gfx96<=native_gfx96;
 `endif
         end
     end
@@ -526,7 +554,16 @@ wire [23:0] gfx_phys      = {gfx_slice, gfx_addr[24], gfx_addr[22:1]};
 `ifdef CPS2_QSND24
 // In the flat order graphics are the open-ended top region: bytes past the
 // library (32 MiB, 40 MiB with the slice) are dropped, never wrapped.
-`ifdef CPS2_NATIVE128
+`ifdef CPS2_GFX96
+// Graphics bytes 64..96 MiB (plane 2) fill SDRAM bank 1 in the library order
+// of one 32 MiB plane: word address {lib[24], lib[23], lib[22:1]}.
+wire        gfx_plane2  = native_load && native_gfx96 && gfx_off[26:25]==2'b10;
+wire        gfx_allowed = !is_gfx || (load_qsnd_ext ?
+                            gfx_off < (native_load && native_gfx96 ? 27'h6000000 :
+                                      load_gfx_full ? 27'h4000000 :
+                                      (load_obj_ext ? 27'h2800000 : 27'h2000000)) :
+                            !gfx_addr[25] || load_obj_ext);
+`elsif CPS2_NATIVE128
 wire        gfx_allowed = !is_gfx || (load_qsnd_ext ?
                             gfx_off < (load_gfx_full ? 27'h4000000 :
                                       (load_obj_ext ? 27'h2800000 : 27'h2000000)) :
@@ -593,6 +630,17 @@ always @(posedge clk) begin
         pre_data  <= pang3 ?
             pang3_decrypt : ioctl_dout;
         prog_mask <= !ioctl_addr[0] ? 2'b10 : 2'b01;
+`ifdef CPS2_GFX96
+        // gfx96: samples at bank-0 bytes 16..32 MiB, graphics plane 2 in bank 1
+        prog_addr <= is_cpu ? cpu_phys + CPU_OFFSET : (
+                     is_snd ?  snd_addr[23:1] + SND_OFFSET : (
+                     is_oki ? (native_load && native_gfx96 ? {1'b1,pcm_addr[23:1]} :
+                               native_load && native_sample32 ? pcm_addr[24:1] : {1'b0,pcm_addr[23:1]}) + PCM_OFFSET :
+                     is_gfx ? (gfx_plane2 ? {gfx_addr[24], gfx_addr[23], gfx_addr[22:1]} : gfx_phys + GFX_OFFSET) :
+                              {10'd0, bulk_addr[12:0]}));
+        prog_ba   <= (is_cpu||is_snd||(is_oki && native_load && native_gfx96)) ? 2'd0 :
+                     ( is_gfx ? (gfx_plane2 ? 2'd1 : gfx_bank) : 2'd1 );
+`else
         prog_addr <= is_cpu ? cpu_phys + CPU_OFFSET : (
                      is_snd ?  snd_addr[23:1] + SND_OFFSET : (
 `ifdef CPS2_QSND32
@@ -602,6 +650,7 @@ always @(posedge clk) begin
 `endif
                      is_gfx ?  gfx_phys + GFX_OFFSET : {10'd0, bulk_addr[12:0]}));
         prog_ba   <= (is_cpu||is_snd) ? 2'd0 : ( is_gfx ? gfx_bank : 2'd1 );
+`endif
         if( is_kabuki )
             kabuki_sr <= 2'b11;
         if( is_cps2 ) begin

@@ -35,7 +35,9 @@ module jtcps2_obj_scan(
     input      [15:0]  table_y,
     input      [15:0]  table_code,
     input      [15:0]  table_attr,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    input      [ 1:0]  table_ext,
+`elsif CPS2_OBJEXT
     input              table_ext,
 `endif
 
@@ -47,7 +49,9 @@ module jtcps2_obj_scan(
     output reg [15:0]  dr_attr,
     output reg [ 8:0]  dr_hpos,
     output reg [ 2:0]  dr_prio,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    output reg [ 3:0]  dr_bank   // {graphics selector, y[14:13]}
+`elsif CPS2_OBJEXT
     output reg [ 2:0]  dr_bank   // {extension bit, y[14:13]}
 `else
     output reg [ 1:0]  dr_bank
@@ -60,7 +64,9 @@ reg  [ 8:0] vrenderf;
 reg  [ 9:0] obj_y, obj_x;
 wire [15:0] code_mn;
 wire [ 9:0] st4_effx;
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+reg  [ 3:0] st3_bank, st4_bank;
+`elsif CPS2_OBJEXT
 reg  [ 2:0] st3_bank, st4_bank;
 `else
 reg  [ 1:0] st3_bank, st4_bank;

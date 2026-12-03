@@ -212,9 +212,25 @@ wire native_early_prg = 1'b0;
 wire [1:0] native_early_z80 = ddram_cnt!=0 ? native_z80_size :
     ddram_dout[31:16]==(native_early_prg ? 16'h3400 : 16'h2400) ? 2'd2 :
     ddram_dout[31:16]==(native_early_prg ? 16'h3200 : 16'h2200) ? 2'd1 : 2'd0;
+`ifdef CPS2_GFX96
+// Version 4 (header byte 14): the experimental 96 MiB graphics profile.
+reg native_gfx96=0;
+wire native_early_gfx96 = ddram_cnt==1 ? ddram_dout[55:48]==4 : native_gfx96;
+always @(posedge clk, posedge rst) begin
+    if(rst) native_gfx96<=0;
+    else if(new_rom_download) native_gfx96<=0;
+    else if(ddr_dwn && ddram_wait && !ddram_busy && ddram_dout_ready && ddram_page==0 && ddram_cnt==1)
+        native_gfx96<=ddram_dout[55:48]==4;
+end
+wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
+                         (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
+                         (native_large_prg ? 27'h400000 : 27'd0) +
+                         (native_gfx96 ? GFX96_EXTRA : 27'd0);
+`else
 wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
                          (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
                          (native_large_prg ? 27'h400000 : 27'd0);
+`endif
 wire [63:0] native_delta = (native_z80_size==2'd2 ? 64'h0300030003000000 :
                             native_z80_size==2'd1 ? 64'h0100010001000000 : 64'd0) +
                            (native_large_prg ? 64'h1000100010001000 : 64'd0);
@@ -299,7 +315,11 @@ always @(*) begin
 `ifdef CPS2_Z80_1M
            // word 0 is checked on the next beat from its latched copy (native_word0_bad)
            ddram_cnt!=0 &&
+`ifdef CPS2_GFX96
+           ddram_dout[header_lane*8+:8] != native_expected_gfx({ddram_cnt[3:0],3'b000}+header_lane[6:0],native_early_wide,native_z80_size,native_large_prg,native_early_gfx96))
+`else
            ddram_dout[header_lane*8+:8] != native_expected_size({ddram_cnt[3:0],3'b000}+header_lane[6:0],native_early_wide,native_z80_size,native_large_prg))
+`endif
 `elsif CPS2_PRG12
            (ddram_cnt==0 ?
             (ddram_dout[header_lane*8+:8] != native_expected_prg({ddram_cnt[3:0],3'b000}+header_lane[6:0],0,native_early_z80,native_early_prg) &&
