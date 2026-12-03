@@ -1,0 +1,918 @@
+diff --git a/cores/cps1/hdl/jtcps1_obj_draw.v b/cores/cps1/hdl/jtcps1_obj_draw.v
+index 51347736f..dfb9ac6c6 100644
+--- a/cores/cps1/hdl/jtcps1_obj_draw.v
++++ b/cores/cps1/hdl/jtcps1_obj_draw.v
+@@ -23,7 +23,9 @@ module jtcps1_obj_draw (
+     input      [15:0]  obj_code,
+     input      [15:0]  obj_attr,
+     input      [ 8:0]  obj_hpos,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    input      [ 3:0]  obj_bank,
++`elsif CPS2_OBJEXT
+     input      [ 2:0]  obj_bank,
+ `else
+     input      [ 1:0]  obj_bank,
+@@ -42,7 +44,9 @@ module jtcps1_obj_draw (
+ 
+     // ROM interface
+     output reg [19:0]  rom_addr,    // up to 1 MB
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    output reg [ 3:0]  rom_bank,
++`elsif CPS2_OBJEXT
+     output reg [ 2:0]  rom_bank,
+ `else
+     output reg [ 1:0]  rom_bank,
+diff --git a/cores/cps1/hdl/jtcps1_prom_we.v b/cores/cps1/hdl/jtcps1_prom_we.v
+index c2c237d8c..1fc870685 100644
+--- a/cores/cps1/hdl/jtcps1_prom_we.v
++++ b/cores/cps1/hdl/jtcps1_prom_we.v
+@@ -72,6 +72,9 @@ parameter [ 5:0] CFG_BYTE   =6'd39  // location of the byte with encoder informa
+ `ifdef CPS2_PRG12
+     ,output reg         cps2_prog_ext2 = 0
+ `endif
++`ifdef CPS2_GFX96
++    ,output reg         cps2_gfx96 = 0
++`endif
+ `endif
+ `endif
+ `ifdef CPS2_GFX64
+@@ -100,6 +103,20 @@ wire native_early_prg = 1'b0;
+ wire [1:0] native_dout_z80 = ioctl_dout==(native_large_prg ? 8'h34 : 8'h24) ? 2'd2 :
+                              ioctl_dout==(native_large_prg ? 8'h32 : 8'h22) ? 2'd1 : 2'd0;
+ wire [1:0] native_early_z80 = ioctl_addr==3 ? native_dout_z80 : native_z80_size;
++`ifdef CPS2_GFX96
++// Version 4 at header byte 14: 16 MiB samples in bank 0, 96 MiB graphics.
++reg native_gfx96=0;
++wire native_early_gfx96 = ioctl_addr==14 ? ioctl_dout==4 : native_gfx96;
++wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
++                         (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
++                         (native_large_prg ? 27'h400000 : 27'd0) +
++                         (native_gfx96 ? GFX96_EXTRA : 27'd0);
++wire native_early_wide = ioctl_addr==14 ? ioctl_dout==3 : native_sample32;
++wire native_header_match = ioctl_addr<8 ?
++    (ioctl_dout==native_expected_size(ioctl_addr[6:0],0,native_early_z80,native_early_prg) ||
++     ioctl_dout==native_expected_size(ioctl_addr[6:0],1,native_early_z80,native_early_prg)) :
++    ioctl_dout==native_expected_gfx(ioctl_addr[6:0],native_early_wide,native_z80_size,native_large_prg,native_early_gfx96);
++`else
+ wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
+                          (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
+                          (native_large_prg ? 27'h400000 : 27'd0);
+@@ -108,6 +125,7 @@ wire native_header_match = ioctl_addr<8 ?
+     (ioctl_dout==native_expected_size(ioctl_addr[6:0],0,native_early_z80,native_early_prg) ||
+      ioctl_dout==native_expected_size(ioctl_addr[6:0],1,native_early_z80,native_early_prg)) :
+     ioctl_dout==native_expected_size(ioctl_addr[6:0],native_early_wide,native_z80_size,native_large_prg);
++`endif
+ wire [15:0] native_delta = (native_z80_size==2'd2 ? 16'h0300 : native_z80_size==2'd1 ? 16'h0100 : 16'd0) +
+                            (native_large_prg ? 16'h1000 : 16'd0);
+ wire native_mirror_ok = snd_start==(native_large_prg ? 16'h3000 : 16'h2000) && pcm_start==16'h2100+native_delta &&
+@@ -121,17 +139,27 @@ always @(posedge clk) begin
+         cps2_z80_1m<=0;
+ `ifdef CPS2_PRG12
+         cps2_prog_ext2<=0;
++`endif
++`ifdef CPS2_GFX96
++        native_gfx96<=0;
++        cps2_gfx96<=0;
+ `endif
+     end else begin
+ `ifdef CPS2_PRG12
+         if(ioctl_wr && ioctl_rom && !ioctl_ram && ioctl_addr==1) native_large_prg<=ioctl_dout==8'h30;
+ `endif
+         if(ioctl_wr && ioctl_rom && !ioctl_ram && ioctl_addr==3) native_z80_size<=native_dout_z80;
++`ifdef CPS2_GFX96
++        if(ioctl_wr && ioctl_rom && !ioctl_ram && ioctl_addr==14) native_gfx96<=ioctl_dout==4;
++`endif
+         if(native_finish && !ioctl_rom && !native_bad && (!prog_we || prog_rdy)) begin
+             cps2_z80_ext<=native_z80_size!=2'd0;
+             cps2_z80_1m<=native_z80_size==2'd2;
+ `ifdef CPS2_PRG12
+             cps2_prog_ext2<=native_large_prg;
++`endif
++`ifdef CPS2_GFX96
++            cps2_gfx96<=native_gfx96;
+ `endif
+         end
+     end
+@@ -526,7 +554,16 @@ wire [23:0] gfx_phys      = {gfx_slice, gfx_addr[24], gfx_addr[22:1]};
+ `ifdef CPS2_QSND24
+ // In the flat order graphics are the open-ended top region: bytes past the
+ // library (32 MiB, 40 MiB with the slice) are dropped, never wrapped.
+-`ifdef CPS2_NATIVE128
++`ifdef CPS2_GFX96
++// Graphics bytes 64..96 MiB (plane 2) fill SDRAM bank 1 in the library order
++// of one 32 MiB plane: word address {lib[24], lib[23], lib[22:1]}.
++wire        gfx_plane2  = native_load && native_gfx96 && gfx_off[26:25]==2'b10;
++wire        gfx_allowed = !is_gfx || (load_qsnd_ext ?
++                            gfx_off < (native_load && native_gfx96 ? 27'h6000000 :
++                                      load_gfx_full ? 27'h4000000 :
++                                      (load_obj_ext ? 27'h2800000 : 27'h2000000)) :
++                            !gfx_addr[25] || load_obj_ext);
++`elsif CPS2_NATIVE128
+ wire        gfx_allowed = !is_gfx || (load_qsnd_ext ?
+                             gfx_off < (load_gfx_full ? 27'h4000000 :
+                                       (load_obj_ext ? 27'h2800000 : 27'h2000000)) :
+@@ -593,6 +630,17 @@ always @(posedge clk) begin
+         pre_data  <= pang3 ?
+             pang3_decrypt : ioctl_dout;
+         prog_mask <= !ioctl_addr[0] ? 2'b10 : 2'b01;
++`ifdef CPS2_GFX96
++        // gfx96: samples at bank-0 bytes 16..32 MiB, graphics plane 2 in bank 1
++        prog_addr <= is_cpu ? cpu_phys + CPU_OFFSET : (
++                     is_snd ?  snd_addr[23:1] + SND_OFFSET : (
++                     is_oki ? (native_load && native_gfx96 ? {1'b1,pcm_addr[23:1]} :
++                               native_load && native_sample32 ? pcm_addr[24:1] : {1'b0,pcm_addr[23:1]}) + PCM_OFFSET :
++                     is_gfx ? (gfx_plane2 ? {gfx_addr[24], gfx_addr[23], gfx_addr[22:1]} : gfx_phys + GFX_OFFSET) :
++                              {10'd0, bulk_addr[12:0]}));
++        prog_ba   <= (is_cpu||is_snd||(is_oki && native_load && native_gfx96)) ? 2'd0 :
++                     ( is_gfx ? (gfx_plane2 ? 2'd1 : gfx_bank) : 2'd1 );
++`else
+         prog_addr <= is_cpu ? cpu_phys + CPU_OFFSET : (
+                      is_snd ?  snd_addr[23:1] + SND_OFFSET : (
+ `ifdef CPS2_QSND32
+@@ -602,6 +650,7 @@ always @(posedge clk) begin
+ `endif
+                      is_gfx ?  gfx_phys + GFX_OFFSET : {10'd0, bulk_addr[12:0]}));
+         prog_ba   <= (is_cpu||is_snd) ? 2'd0 : ( is_gfx ? gfx_bank : 2'd1 );
++`endif
+         if( is_kabuki )
+             kabuki_sr <= 2'b11;
+         if( is_cps2 ) begin
+diff --git a/cores/cps1/hdl/jtcps1_sdram.v b/cores/cps1/hdl/jtcps1_sdram.v
+index 18198f225..c0b1417fa 100644
+--- a/cores/cps1/hdl/jtcps1_sdram.v
++++ b/cores/cps1/hdl/jtcps1_sdram.v
+@@ -97,7 +97,11 @@ module jtcps1_sdram #( parameter
+ `endif
+ `ifdef CPS2_OBJEXT
+     output          cps2_obj_ext,  // image declares the object extension slice
++`ifdef CPS2_GFX96
++    output   [ 1:0] gfx_oram_ext,  // graphics selector of the object entry the frame copy is reading
++`else
+     output          gfx_oram_ext,  // extension bit of the object entry the frame copy is reading
++`endif
+ `endif
+     output   [15:0] main_rom_data,
+ 
+@@ -152,7 +156,9 @@ module jtcps1_sdram #( parameter
+     output          rom1_ok,
+ 
+     input    [19:0] rom0_addr,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    input    [ 3:0] rom0_bank,  // {graphics selector[1:0], y[14:13]}
++`elsif CPS2_OBJEXT
+     input    [ 2:0] rom0_bank,  // {extension bit, y[14:13]}
+ `else
+     input    [ 1:0] rom0_bank,
+@@ -327,6 +333,18 @@ wire [23:0] pcm_flat = { pcm_addr[23] & cps2_qsnd_ext, pcm_addr[22:0] };
+ `endif
+ `endif
+ 
++`ifdef CPS2_GFX96
++`ifndef CPS2_GFX64
++    `CPS2_GFX96_requires_CPS2_GFX64
++`endif
++wire        cps2_gfx96; // image declares the experimental 96 MiB graphics profile
++`ifndef JTFRAME_BA1_LEN
++    // Plane 2 shares the 64-bit DOUBLE object slot of banks 2/3, so bank 1
++    // must be built with 64-bit bursts (JTFRAME_BA1_LEN=64).
++    `CPS2_GFX96_requires_JTFRAME_BA1_LEN_64
++`endif
++`endif
++
+ jtcps1_prom_we #(
+     .CPS        ( CPS           ),
+     .REGSIZE    ( REGSIZE       ),
+@@ -357,6 +375,9 @@ jtcps1_prom_we #(
+ `ifdef CPS2_GFX64
+     .cps2_gfx_full   ( cps2_gfx_full ),
+ `endif
++`endif
++`ifdef CPS2_GFX96
++    .cps2_gfx96      ( cps2_gfx96    ),
+ `endif
+     .clk            ( clk           ),
+     .ioctl_rom      ( ioctl_rom     ),
+@@ -394,28 +415,64 @@ jtcps1_prom_we #(
+ reg  [10:0] objext_clr = 0;
+ wire        objext_we  = rst | (main_oram_cs & ~main_rnw & ~&dsn);
+ wire [10:0] objext_wa  = rst ? objext_clr : {main_ram_addr[15]^obank, main_ram_addr[12:3]};
++`ifdef CPS2_GFX96
++// Experimental 96 MiB profile: CPU A13 (a mirror line of the object window)
++// is the selector's high bit, so each entry selects graphics plane 0..3 by
++// the alias it was last written through. Plane 2 is SDRAM bank 1; plane 3
++// has no memory and draws transparent. Without the profile A13 stores 0.
++wire [ 1:0] objext_din = {~rst & main_ram_addr[13] & cps2_gfx96, ~rst & main_ram_addr[14] & cps2_obj_ext};
++wire [ 1:0] objext_q;
++
++assign gfx_oram_ext = objext_q & {cps2_gfx96, cps2_obj_ext};
++`else
+ wire        objext_din = ~rst & main_ram_addr[14] & cps2_obj_ext;
+ wire        objext_q;
+ 
+ assign gfx_oram_ext = objext_q & cps2_obj_ext;
++`endif
+ 
+ always @(posedge clk) objext_clr <= rst ? objext_clr+1'd1 : 11'd0;
+ 
++`ifdef CPS2_GFX96
++jtframe_dual_ram #(.DW(2),.AW(11)) u_objext(
++`else
+ jtframe_dual_ram #(.DW(1),.AW(11)) u_objext(
++`endif
+     .clk0   ( clk           ),
+     .data0  ( objext_din    ),
+     .addr0  ( objext_wa     ),
+     .we0    ( objext_we     ),
+     .q0     (               ),
+     .clk1   ( clk_gfx       ),
++`ifdef CPS2_GFX96
++    .data1  ( 2'b0          ),
++`else
+     .data1  ( 1'b0          ),
++`endif
+     .addr1  ( { gfx_oram_addr[12], gfx_oram_addr[11:2] } ),
+     .we1    ( 1'b0          ),
+     .q1     ( objext_q      )
+ );
+ `endif
+ 
++`ifdef CPS2_GFX96
++// Experimental 96 MiB profile. The QSound sample library moves to bank-0
++// bytes 16..32 MiB (slot 5, the lowest priority: the DSP clock waits for
++// its data), so the whole of bank 1 holds graphics plane 2 (library bytes
++// 64..96 MiB). Without the profile slot 5 is never requested and bank 1
++// serves the samples exactly as before.
++wire        objgfx_cs2, objgfx_ok2;
++wire [31:0] objgfx_dout2;
++wire [SDRAMW-1:0] cps2_gfx2;
++wire        pcm0_ok, pcm1_ok;
++wire [ 7:0] pcm0_data, pcm1_data;
++assign pcm_ok   = cps2_gfx96 ? pcm0_ok   : pcm1_ok;
++assign pcm_data = cps2_gfx96 ? pcm0_data : pcm1_data;
++
++jtcps2_ram1_6slots #(
++`else
+ jtframe_ram1_5slots #(
++`endif
+     .SDRAMW      ( SDRAMW        ),
+     .SLOT0_ERASE (  1            ),
+     .SLOT0_AW    ( 20            ), // Main CPU RAM
+@@ -442,6 +499,10 @@ jtframe_ram1_5slots #(
+ 
+     .SLOT4_AW    ( Z80_AW        ), // Sound CPU
+     .SLOT4_DW    (  8            ),
++`ifdef CPS2_GFX96
++    .SLOT5_AW    ( 25            ), // QSound samples under the 96 MiB profile
++    .SLOT5_DW    (  8            ),
++`endif
+     .SLOT4_OFFSET(  SND_OFFSET   )
+ ) u_bank0 (
+     .rst         ( rst           ),
+@@ -458,6 +519,13 @@ jtframe_ram1_5slots #(
+     .slot3_clr   ( 1'b0          ),
+     .slot4_cs    ( snd_cs        ),
+     .slot4_clr   ( 1'b0          ),
++`ifdef CPS2_GFX96
++    .slot5_cs    ( pcm_cs & cps2_gfx96 ),
++    .slot5_clr   ( 1'b0          ),
++    .slot5_ok    ( pcm0_ok       ),
++    .slot5_addr  ( {1'b1, pcm_flat[23:0]} ),
++    .slot5_dout  ( pcm0_data     ),
++`endif
+ 
+     .slot0_ok    ( main_ram_ok   ),
+     .slot1_ok    ( vram_dma_ok   ),
+@@ -493,6 +561,29 @@ jtframe_ram1_5slots #(
+     .data_read   ( data_read     )
+ );
+ 
++`ifdef CPS2_GFX96
++jtframe_rom_2slots #(
++    .SDRAMW      ( SDRAMW        ),
++    .SLOT0_AW    ( PCM_AW        ), // PCM, without the 96 MiB profile
++    .SLOT0_DW    (  8            ),
++    .SLOT1_AW    ( SDRAMW        ), // Obj plane 2, with it
++    .SLOT1_DW    ( 32            ),
++    .SLOT1_DOUBLE( 1             ),
++    .SLOT1_LATCH ( OBJ_LATCH     )
++) u_bank1 (
++    .rst         ( rst           ),
++    .clk         ( clk           ),
++
++    .slot0_cs    ( pcm_cs & ~cps2_gfx96 ),
++    .slot0_ok    ( pcm1_ok       ),
++    .slot0_addr  ( pcm_flat      ),
++    .slot0_dout  ( pcm1_data     ),
++
++    .slot1_cs    ( objgfx_cs2    ),
++    .slot1_ok    ( objgfx_ok2    ),
++    .slot1_addr  ( cps2_gfx2     ),
++    .slot1_dout  ( objgfx_dout2  ),
++`else
+ jtframe_rom_1slot #(
+     .SDRAMW      ( SDRAMW        ),
+     .SLOT0_AW    ( PCM_AW        ), // PCM
+@@ -509,6 +600,7 @@ jtframe_rom_1slot #(
+     .slot0_addr  ( pcm_addr      ),
+ `endif
+     .slot0_dout  ( pcm_data      ),
++`endif
+ 
+     .sdram_addr  ( ba1_addr      ),
+     .sdram_rd    ( ba_rd[1]      ),
+@@ -528,6 +620,25 @@ wire [31:0] objgfx_dout0, objgfx_dout1;
+     // at bank 2 bytes 16..24 MiB (image graphics offsets 32..40 MiB). ext=1
+     // with bank bits != 00 is reserved for the 64 MiB library: it draws
+     // transparent without an SDRAM access. Capability off: stock mapping.
++`ifdef CPS2_GFX96
++    // Selector {rom0_bank[3], rom0_bank[2]}: planes 0 and 1 keep the 64 MiB
++    // mapping in banks 2/3; plane 2 reads bank 1 with the 8 MiB bank bits on
++    // top; plane 3 has no memory and draws transparent without an access.
++    wire plane2    = rom0_bank[3] & ~rom0_bank[2] & cps2_gfx96;
++    wire ext_sel   = rom0_bank[2] & cps2_obj_ext & ~rom0_bank[3];
++    wire ext_blank = (ext_sel & |rom0_bank[1:0] & ~cps2_gfx_full) |
++                     (rom0_bank[3] & (rom0_bank[2] | ~cps2_gfx96));
++    assign objgfx_cs  = {2{rom0_cs & ~ext_blank & ~plane2}} & { rom0_bank[0], ~rom0_bank[0] };
++    assign objgfx_cs2 = rom0_cs & ~ext_blank & plane2;
++    assign cps2_gfx0  = { ext_sel, rom0_bank[1], gfx0_addr };
++    assign cps2_gfx2  = { rom0_bank[1], rom0_bank[0], gfx0_addr };
++
++    always @(*) begin
++        rom0_ok   = ext_blank ? 1'b1 : plane2 ? objgfx_ok2 : (rom0_bank[0] ? objgfx_ok[1] : objgfx_ok[0]);
++        rom0_data = ext_blank ? 32'hffff_ffff : plane2 ? objgfx_dout2 :
++                    (rom0_bank[0] ? objgfx_dout1 : objgfx_dout0);
++    end
++`else
+     wire ext_sel   = rom0_bank[2] & cps2_obj_ext;
+ `ifdef CPS2_GFX64
+     // All eight native 8 MiB banks under the development full-range marker.
+@@ -543,6 +654,7 @@ wire [31:0] objgfx_dout0, objgfx_dout1;
+         rom0_ok   = ext_blank ? 1'b1 : (rom0_bank[0] ? objgfx_ok[1] : objgfx_ok[0]);
+         rom0_data = ext_blank ? 32'hffff_ffff : (rom0_bank[0] ? objgfx_dout1 : objgfx_dout0);
+     end
++`endif
+ `else
+     assign objgfx_cs = {2{rom0_cs}} & { rom0_bank[0], ~rom0_bank[0] };
+     assign cps2_gfx0 = { rom0_bank[1], gfx0_addr };
+diff --git a/cores/cps1/hdl/jtcps1_video.v b/cores/cps1/hdl/jtcps1_video.v
+index 66a3aaae4..11fed1cff 100644
+--- a/cores/cps1/hdl/jtcps1_video.v
++++ b/cores/cps1/hdl/jtcps1_video.v
+@@ -42,7 +42,9 @@ module jtcps1_video(
+     output             oram_clr,
+     output             oram_cs,
+     input      [15:0]  oram_data,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    input      [ 1:0]  oram_ext,
++`elsif CPS2_OBJEXT
+     input              oram_ext,
+ `endif
+     `endif
+@@ -106,7 +108,9 @@ module jtcps1_video(
+     input              rom1_ok,
+ 
+     output     [19:0]  rom0_addr,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    output     [ 3:0]  rom0_bank,
++`elsif CPS2_OBJEXT
+     output     [ 2:0]  rom0_bank,
+ `else
+     output     [ 1:0]  rom0_bank,
+diff --git a/cores/cps2/cfg/files.yaml b/cores/cps2/cfg/files.yaml
+index 6f8bf6023..823e3936c 100644
+--- a/cores/cps2/cfg/files.yaml
++++ b/cores/cps2/cfg/files.yaml
+@@ -9,6 +9,7 @@ cps2:
+     - jtcps2_colmix.v
+     - jtcps2_raster.v
+     - jtcps2_dtack.v
++    - jtcps2_ram1_6slots.v
+       # Encryption
+     - jtcps2_keyload.v
+     - jtcps2_decrypt.v
+diff --git a/cores/cps2/hdl/jtcps2_game.v b/cores/cps2/hdl/jtcps2_game.v
+index 255ba92db..fc95ca419 100644
+--- a/cores/cps2/hdl/jtcps2_game.v
++++ b/cores/cps2/hdl/jtcps2_game.v
+@@ -65,7 +65,11 @@ wire [19:0] rom1_addr, rom0_addr;
+ `ifdef CPS2_SCREXT
+ wire        rom1_ext;
+ `endif
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++wire [ 3:0] rom0_bank;
++wire [ 1:0] gfx_oram_ext;
++wire        obj_ext;
++`elsif CPS2_OBJEXT
+ wire [ 2:0] rom0_bank;
+ wire        gfx_oram_ext, obj_ext;
+ `else
+diff --git a/cores/cps2/hdl/jtcps2_obj.v b/cores/cps2/hdl/jtcps2_obj.v
+index 8d0f417ce..be668de7e 100644
+--- a/cores/cps2/hdl/jtcps2_obj.v
++++ b/cores/cps2/hdl/jtcps2_obj.v
+@@ -37,7 +37,9 @@ module jtcps2_obj(
+     output             oram_clr,
+     output             oram_cs,
+     input      [15:0]  oram_data,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    input      [ 1:0]  oram_ext,   // graphics selector of the entry being copied
++`elsif CPS2_OBJEXT
+     input              oram_ext,   // extension bit of the entry being copied
+ `endif
+ 
+@@ -49,7 +51,9 @@ module jtcps2_obj(
+     input      [ 8:0]  hdump,
+ 
+     output     [19:0]  rom_addr,    // up to 1 MB
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    output     [ 3:0]  rom_bank,    // {graphics selector, y[14:13]}
++`elsif CPS2_OBJEXT
+     output     [ 2:0]  rom_bank,    // {extension bit, y[14:13]}
+ `else
+     output     [ 1:0]  rom_bank,
+@@ -65,7 +69,10 @@ module jtcps2_obj(
+ wire [15:0] dr_code, dr_attr;
+ wire [ 8:0] dr_hpos;
+ wire [ 2:0] dr_prio, buf_prio;
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++wire [ 3:0] dr_bank;
++wire [ 1:0] obj_ext;
++`elsif CPS2_OBJEXT
+ wire [ 2:0] dr_bank;
+ wire        obj_ext;
+ `else
+diff --git a/cores/cps2/hdl/jtcps2_obj_scan.v b/cores/cps2/hdl/jtcps2_obj_scan.v
+index b0df5c98b..de25486f0 100644
+--- a/cores/cps2/hdl/jtcps2_obj_scan.v
++++ b/cores/cps2/hdl/jtcps2_obj_scan.v
+@@ -35,7 +35,9 @@ module jtcps2_obj_scan(
+     input      [15:0]  table_y,
+     input      [15:0]  table_code,
+     input      [15:0]  table_attr,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    input      [ 1:0]  table_ext,
++`elsif CPS2_OBJEXT
+     input              table_ext,
+ `endif
+ 
+@@ -47,7 +49,9 @@ module jtcps2_obj_scan(
+     output reg [15:0]  dr_attr,
+     output reg [ 8:0]  dr_hpos,
+     output reg [ 2:0]  dr_prio,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    output reg [ 3:0]  dr_bank   // {graphics selector, y[14:13]}
++`elsif CPS2_OBJEXT
+     output reg [ 2:0]  dr_bank   // {extension bit, y[14:13]}
+ `else
+     output reg [ 1:0]  dr_bank
+@@ -60,7 +64,9 @@ reg  [ 8:0] vrenderf;
+ reg  [ 9:0] obj_y, obj_x;
+ wire [15:0] code_mn;
+ wire [ 9:0] st4_effx;
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++reg  [ 3:0] st3_bank, st4_bank;
++`elsif CPS2_OBJEXT
+ reg  [ 2:0] st3_bank, st4_bank;
+ `else
+ reg  [ 1:0] st3_bank, st4_bank;
+diff --git a/cores/cps2/hdl/jtcps2_objram.v b/cores/cps2/hdl/jtcps2_objram.v
+index d37f881fc..e2fdaee2a 100644
+--- a/cores/cps2/hdl/jtcps2_objram.v
++++ b/cores/cps2/hdl/jtcps2_objram.v
+@@ -49,7 +49,10 @@ module jtcps2_objram(
+     input    [ 1:0] dsn,
+     input    [15:0] oram_din,
+     input    [13:1] main_addr,
+-`ifdef CPS2_OBJEXT
++`ifdef CPS2_GFX96
++    input    [ 1:0] ext_din,   // graphics selector stored with every entry word written
++    output   [ 1:0] obj_ext,
++`elsif CPS2_OBJEXT
+     input           ext_din,   // extension bit stored with every entry word written
+     output          obj_ext,
+ `endif
+@@ -177,14 +180,22 @@ jtframe_dual_ram16 #(.AW(AW-2)) u_attr(
+ // any word (or byte) of the entry stores ext_din; cleared with x/y on reset.
+ wire we_ext = cs & ~&dsn;
+ 
++`ifdef CPS2_GFX96
++jtframe_dual_ram #(.DW(2),.AW(AW-2)) u_ext(
++`else
+ jtframe_dual_ram #(.DW(1),.AW(AW-2)) u_ext(
++`endif
+     .clk0       ( clk_cpu      ),
+     .data0      ( ext_din      ),
+     .addr0      ( wr_addr      ),
+     .we0        ( we_ext       ),
+     .q0         (              ),
+     .clk1       ( clk_gfx      ),
++`ifdef CPS2_GFX96
++    .data1      ( 2'b0         ),
++`else
+     .data1      ( 1'b0         ),
++`endif
+     .addr1      ( amux         ),
+     .we1        ( asel         ),
+     .q1         ( obj_ext      )
+diff --git a/cores/cps2/hdl/jtcps2_ram1_6slots.v b/cores/cps2/hdl/jtcps2_ram1_6slots.v
+new file mode 100644
+index 000000000..5f4097128
+--- /dev/null
++++ b/cores/cps2/hdl/jtcps2_ram1_6slots.v
+@@ -0,0 +1,246 @@
++/*  This file is part of JTCORES.
++    JTCORES program is free software: you can redistribute it and/or modify
++    it under the terms of the GNU General Public License as published by
++    the Free Software Foundation, either version 3 of the License, or
++    (at your option) any later version.
++
++    JTCORES program is distributed in the hope that it will be useful,
++    but WITHOUT ANY WARRANTY; without even the implied warranty of
++    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++    GNU General Public License for more details.
++
++    You should have received a copy of the GNU General Public License
++    along with JTCORES.  If not, see <http://www.gnu.org/licenses/>. */
++
++// jtframe_ram1_5slots with a sixth read-only slot, used by the experimental
++// CPS-2+ 96 MiB graphics profile (CPS2_GFX96) to read QSound samples from
++// SDRAM bank 0. Slots 0..4 keep their order, parameters and priority; slot 5
++// has the lowest priority. While slot5_cs stays low the arbitration is the
++// five-slot one.
++module jtcps2_ram1_6slots #(parameter
++    SDRAMW = 22,
++    SLOT0_ERASE  = 1,
++    SLOT0_FASTWR = 0,
++    SLOT0_DW = 8, SLOT1_DW = 8, SLOT2_DW = 8, SLOT3_DW = 8, SLOT4_DW = 8, SLOT5_DW = 8,
++    SLOT0_AW = 8, SLOT1_AW = 8, SLOT2_AW = 8, SLOT3_AW = 8, SLOT4_AW = 8, SLOT5_AW = 8,
++    SLOT1_LATCH  = 0,
++    SLOT2_LATCH  = 0,
++    SLOT3_LATCH  = 0,
++    SLOT4_LATCH  = 0,
++    SLOT5_LATCH  = 0,
++    SLOT1_DOUBLE = 0,
++    SLOT2_DOUBLE = 0,
++    SLOT3_DOUBLE = 0,
++    SLOT4_DOUBLE = 0,
++    SLOT5_DOUBLE = 0,
++    SLOT1_OKLATCH= 1,
++    SLOT2_OKLATCH= 1,
++    SLOT3_OKLATCH= 1,
++    SLOT4_OKLATCH= 1,
++    SLOT5_OKLATCH= 1,
++/* verilator lint_off WIDTH */
++    parameter [SDRAMW-1:0] SLOT1_OFFSET = 0,
++    parameter [SDRAMW-1:0] SLOT2_OFFSET = 0,
++    parameter [SDRAMW-1:0] SLOT3_OFFSET = 0,
++    parameter [SDRAMW-1:0] SLOT4_OFFSET = 0,
++    parameter [SDRAMW-1:0] SLOT5_OFFSET = 0
++/* verilator lint_on WIDTH */
++)(
++    input               rst,
++    input               clk,
++    input  [SLOT0_AW-1:0] slot0_addr,
++    input  [SLOT1_AW-1:0] slot1_addr,
++    input  [SLOT2_AW-1:0] slot2_addr,
++    input  [SLOT3_AW-1:0] slot3_addr,
++    input  [SLOT4_AW-1:0] slot4_addr,
++    input  [SLOT5_AW-1:0] slot5_addr,
++    output [SLOT0_DW-1:0] slot0_dout,
++    output [SLOT1_DW-1:0] slot1_dout,
++    output [SLOT2_DW-1:0] slot2_dout,
++    output [SLOT3_DW-1:0] slot3_dout,
++    output [SLOT4_DW-1:0] slot4_dout,
++    output [SLOT5_DW-1:0] slot5_dout,
++    input    [SDRAMW-1:0] slot0_offset,
++    input               slot0_cs,
++    input               slot1_cs,
++    input               slot2_cs,
++    input               slot3_cs,
++    input               slot4_cs,
++    input               slot5_cs,
++    output              slot0_ok,
++    output              slot1_ok,
++    output              slot2_ok,
++    output              slot3_ok,
++    output              slot4_ok,
++    output              slot5_ok,
++    input               slot0_wen,
++    input [SLOT0_DW-1:0] slot0_din,
++    input [1:0]         slot0_wrmask,
++    output              hold_rst,
++    input               slot1_clr,
++    input               slot2_clr,
++    input               slot3_clr,
++    input               slot4_clr,
++    input               slot5_clr,
++    // SDRAM controller interface
++    input               sdram_ack,
++    output              sdram_rd,
++    output              sdram_wr,
++    output [SDRAMW-1:0] sdram_addr,
++    input               data_rdy,
++    input               data_dst,
++    input       [15:0]  data_read,
++    output      [15:0]  data_write,
++    output      [ 1:0]  sdram_wrmask
++);
++
++localparam SW=6;
++
++wire [SW-1:0] req, slot_ok;
++wire [SW-1:0] slot_sel;
++wire          req_rnw;
++wire [SDRAMW-1:0] slot0_addr_req, slot1_addr_req, slot2_addr_req,
++                  slot3_addr_req, slot4_addr_req, slot5_addr_req;
++
++assign { slot5_ok, slot4_ok, slot3_ok, slot2_ok, slot1_ok, slot0_ok } = slot_ok;
++
++jtframe_ram_rq #(.SDRAMW(SDRAMW),.AW(SLOT0_AW),.DW(SLOT0_DW),.FASTWR(SLOT0_FASTWR),.ERASE(SLOT0_ERASE)) u_slot0(
++    .rst       ( rst                    ),
++    .clk       ( clk                    ),
++    .addr      ( slot0_addr             ),
++    .addr_ok   ( slot0_cs               ),
++    .offset    ( slot0_offset           ),
++    .wrdata    ( slot0_din              ),
++    .wrin      ( slot0_wen              ),
++    .req_rnw   ( req_rnw                ),
++    .sdram_addr( slot0_addr_req         ),
++    .din       ( data_read              ),
++    .din_ok    ( data_rdy               ),
++    .dst       ( data_dst               ),
++    .dout      ( slot0_dout             ),
++    .req       ( req[0]                 ),
++    .data_ok   ( slot_ok[0]             ),
++    .we        ( slot_sel[0]            ),
++    .erase_bsy ( hold_rst               )
++);
++
++jtframe_romrq #(.SDRAMW(SDRAMW),.AW(SLOT1_AW),.DW(SLOT1_DW),
++    .LATCH(SLOT1_LATCH),.DOUBLE(SLOT1_DOUBLE),.OKLATCH(SLOT1_OKLATCH))
++u_slot1(
++    .rst       ( rst                    ),
++    .clk       ( clk                    ),
++    .clr       ( slot1_clr              ),
++    .offset    ( SLOT1_OFFSET           ),
++    .addr      ( slot1_addr             ),
++    .addr_ok   ( slot1_cs               ),
++    .sdram_addr( slot1_addr_req         ),
++    .din       ( data_read              ),
++    .din_ok    ( data_rdy               ),
++    .dst       ( data_dst               ),
++    .dout      ( slot1_dout             ),
++    .req       ( req[1]                 ),
++    .data_ok   ( slot_ok[1]             ),
++    .we        ( slot_sel[1]            )
++);
++
++jtframe_romrq #(.SDRAMW(SDRAMW),.AW(SLOT2_AW),.DW(SLOT2_DW),
++    .LATCH(SLOT2_LATCH),.DOUBLE(SLOT2_DOUBLE),.OKLATCH(SLOT2_OKLATCH))
++u_slot2(
++    .rst       ( rst                    ),
++    .clk       ( clk                    ),
++    .clr       ( slot2_clr              ),
++    .offset    ( SLOT2_OFFSET           ),
++    .addr      ( slot2_addr             ),
++    .addr_ok   ( slot2_cs               ),
++    .sdram_addr( slot2_addr_req         ),
++    .din       ( data_read              ),
++    .din_ok    ( data_rdy               ),
++    .dst       ( data_dst               ),
++    .dout      ( slot2_dout             ),
++    .req       ( req[2]                 ),
++    .data_ok   ( slot_ok[2]             ),
++    .we        ( slot_sel[2]            )
++);
++
++jtframe_romrq #(.SDRAMW(SDRAMW),.AW(SLOT3_AW),.DW(SLOT3_DW),
++    .LATCH(SLOT3_LATCH),.DOUBLE(SLOT3_DOUBLE),.OKLATCH(SLOT3_OKLATCH))
++u_slot3(
++    .rst       ( rst                    ),
++    .clk       ( clk                    ),
++    .clr       ( slot3_clr              ),
++    .offset    ( SLOT3_OFFSET           ),
++    .addr      ( slot3_addr             ),
++    .addr_ok   ( slot3_cs               ),
++    .sdram_addr( slot3_addr_req         ),
++    .din       ( data_read              ),
++    .din_ok    ( data_rdy               ),
++    .dst       ( data_dst               ),
++    .dout      ( slot3_dout             ),
++    .req       ( req[3]                 ),
++    .data_ok   ( slot_ok[3]             ),
++    .we        ( slot_sel[3]            )
++);
++
++jtframe_romrq #(.SDRAMW(SDRAMW),.AW(SLOT4_AW),.DW(SLOT4_DW),
++    .LATCH(SLOT4_LATCH),.DOUBLE(SLOT4_DOUBLE),.OKLATCH(SLOT4_OKLATCH))
++u_slot4(
++    .rst       ( rst                    ),
++    .clk       ( clk                    ),
++    .clr       ( slot4_clr              ),
++    .offset    ( SLOT4_OFFSET           ),
++    .addr      ( slot4_addr             ),
++    .addr_ok   ( slot4_cs               ),
++    .sdram_addr( slot4_addr_req         ),
++    .din       ( data_read              ),
++    .din_ok    ( data_rdy               ),
++    .dst       ( data_dst               ),
++    .dout      ( slot4_dout             ),
++    .req       ( req[4]                 ),
++    .data_ok   ( slot_ok[4]             ),
++    .we        ( slot_sel[4]            )
++);
++
++jtframe_romrq #(.SDRAMW(SDRAMW),.AW(SLOT5_AW),.DW(SLOT5_DW),
++    .LATCH(SLOT5_LATCH),.DOUBLE(SLOT5_DOUBLE),.OKLATCH(SLOT5_OKLATCH))
++u_slot5(
++    .rst       ( rst                    ),
++    .clk       ( clk                    ),
++    .clr       ( slot5_clr              ),
++    .offset    ( SLOT5_OFFSET           ),
++    .addr      ( slot5_addr             ),
++    .addr_ok   ( slot5_cs               ),
++    .sdram_addr( slot5_addr_req         ),
++    .din       ( data_read              ),
++    .din_ok    ( data_rdy               ),
++    .dst       ( data_dst               ),
++    .dout      ( slot5_dout             ),
++    .req       ( req[5]                 ),
++    .data_ok   ( slot_ok[5]             ),
++    .we        ( slot_sel[5]            )
++);
++
++jtframe_ramslot_ctrl #(
++    .SDRAMW     (SDRAMW     ),
++    .SW         ( SW        ),
++    .DW0        ( SLOT0_DW  )
++)u_ctrl(
++    .rst            ( rst       ),
++    .clk            ( clk       ),
++    .req            ( req       ),
++    .slot_addr_req  ({ slot5_addr_req, slot4_addr_req, slot3_addr_req,
++                       slot2_addr_req, slot1_addr_req, slot0_addr_req }),
++    .req_rnw        ( req_rnw   ),
++    .slot_din       ( slot0_din ),
++    .wrmask         (slot0_wrmask),
++    .slot_sel       ( slot_sel  ),
++    .sdram_ack      ( sdram_ack     ),
++    .sdram_rd       ( sdram_rd      ),
++    .sdram_wr       ( sdram_wr      ),
++    .sdram_addr     ( sdram_addr    ),
++    .data_rdy       ( data_rdy      ),
++    .data_write     ( data_write    ),
++    .sdram_wrmask   ( sdram_wrmask  ),
++    .erase_bsy      ( hold_rst      )
++);
++
++endmodule
+diff --git a/modules/jtframe/hdl/inc/jtframe_cps2_native.vh b/modules/jtframe/hdl/inc/jtframe_cps2_native.vh
+index 34496d6ef..1fdd46fab 100644
+--- a/modules/jtframe/hdl/inc/jtframe_cps2_native.vh
++++ b/modules/jtframe/hdl/inc/jtframe_cps2_native.vh
+@@ -162,3 +162,38 @@ function [7:0] native_expected_size;
+     end
+ endfunction
+ `endif
++
++`ifdef CPS2_GFX96
++`ifndef CPS2_Z80_1M
++    `CPS2_GFX96_requires_CPS2_Z80_1M
++`endif
++// Experimental 96 MiB graphics profile, identity version 4 (header byte 14
++// and the C2EX version). The layout is the 16 MiB sample one with a 96 MiB
++// graphics region: the region starts are unchanged, the graphics length is
++// 0x06000000 and the native end moves by 32 MiB. The loader places the
++// samples in SDRAM bank 0 (bytes 16..32 MiB) and graphics bytes 64..96 MiB
++// in bank 1. It composes with the Z80 and 12 MiB program profiles; a gfx96
++// image never declares 32 MiB of samples.
++localparam [26:0] GFX96_EXTRA = 27'h2000000;
++function [7:0] native_expected_gfx;
++    input [6:0] address;
++    input wide;
++    input [1:0] z80_size;
++    input prg12;
++    input gfx96;
++    reg [31:0] word_value;
++    integer lane;
++    begin
++        for(lane=0;lane<4;lane=lane+1)
++            word_value[lane*8+:8]=native_expected_size({address[6:2],2'b00}+lane[6:0],wide&~gfx96,z80_size,prg12);
++        if(gfx96) case(address[6:2])
++            5'd3:  word_value=32'h07043243;
++            5'd17: word_value=32'h00400004;
++            5'd27: word_value=32'h06000000;
++            5'd28: word_value=word_value+32'h02000000;
++            default: ;
++        endcase
++        native_expected_gfx=word_value[{address[1:0],3'b000}+:8];
++    end
++endfunction
++`endif
+diff --git a/modules/jtframe/target/mister/hdl/jtframe_mister_dwnld.v b/modules/jtframe/target/mister/hdl/jtframe_mister_dwnld.v
+index bd00466e1..3a9ae0749 100644
+--- a/modules/jtframe/target/mister/hdl/jtframe_mister_dwnld.v
++++ b/modules/jtframe/target/mister/hdl/jtframe_mister_dwnld.v
+@@ -199,6 +199,9 @@ reg [3:0] image_error=0; // 1 header, 2 extent/overflow; retained until reload
+ `ifdef CPS2_QSND32
+ reg native_sample32=0;
+ reg [63:0] native_mirror=0;
++`ifdef CPS2_GFX96
++reg [63:0] native_mirror1=0;   // header bytes 8..15, checked one beat later
++`endif
+ wire native_early_wide = ddram_cnt==1 ? ddram_dout[55:48]==3 : native_sample32;
+ `ifdef CPS2_Z80_1M
+ // Z80 size code: 0 = 256 KiB, 1 = 512 KiB, 2 = 1 MiB (PCM start relative to the Z80 start)
+@@ -212,9 +215,24 @@ wire native_early_prg = 1'b0;
+ wire [1:0] native_early_z80 = ddram_cnt!=0 ? native_z80_size :
+     ddram_dout[31:16]==(native_early_prg ? 16'h3400 : 16'h2400) ? 2'd2 :
+     ddram_dout[31:16]==(native_early_prg ? 16'h3200 : 16'h2200) ? 2'd1 : 2'd0;
++`ifdef CPS2_GFX96
++// Version 4 (header byte 14): the experimental 96 MiB graphics profile.
++reg native_gfx96=0;
++always @(posedge clk, posedge rst) begin
++    if(rst) native_gfx96<=0;
++    else if(new_rom_download) native_gfx96<=0;
++    else if(ddr_dwn && ddram_wait && !ddram_busy && ddram_dout_ready && ddram_page==0 && ddram_cnt==1)
++        native_gfx96<=ddram_dout[55:48]==4;
++end
++wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
++                         (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
++                         (native_large_prg ? 27'h400000 : 27'd0) +
++                         (native_gfx96 ? GFX96_EXTRA : 27'd0);
++`else
+ wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
+                          (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
+                          (native_large_prg ? 27'h400000 : 27'd0);
++`endif
+ wire [63:0] native_delta = (native_z80_size==2'd2 ? 64'h0300030003000000 :
+                             native_z80_size==2'd1 ? 64'h0100010001000000 : 64'd0) +
+                            (native_large_prg ? 64'h1000100010001000 : 64'd0);
+@@ -270,6 +288,9 @@ always @(posedge clk, posedge rst) begin
+     else if(new_rom_download) begin native_sample32<=0; native_mirror<=0; end
+     else if(ddr_dwn && ddram_wait && !ddram_busy && ddram_dout_ready && ddram_page==0) begin
+         if(ddram_cnt==0) native_mirror<=ddram_dout;
++`ifdef CPS2_GFX96
++        if(ddram_cnt==1) native_mirror1<=ddram_dout;
++`endif
+         if(ddram_cnt==1) native_sample32<=ddram_dout[55:48]==3;
+     end
+ end
+@@ -282,6 +303,19 @@ reg header_word_bad;
+ // native_bad through the size decode. Checked at beat 1, long before the
+ // preflight decision at the end of the page.
+ reg native_word0_bad;
++`ifdef CPS2_GFX96
++// Header bytes 8..15 (the version byte decides the profile) from their latched
++// copy and the latched profile bits only: no DDR read data reaches native_bad
++// through a profile decode. Checked at beat 2.
++reg native_word1_bad;
++integer word1_lane;
++always @(*) begin
++    native_word1_bad=0;
++    for(word1_lane=0;word1_lane<8;word1_lane=word1_lane+1)
++        if(native_mirror1[word1_lane*8+:8] != native_expected_gfx(7'd8+word1_lane[6:0],native_sample32,native_z80_size,native_large_prg,native_gfx96))
++            native_word1_bad=1;
++end
++`endif
+ integer word0_lane;
+ always @(*) begin
+     native_word0_bad=0;
+@@ -298,8 +332,15 @@ always @(*) begin
+ `ifdef CPS2_QSND32
+ `ifdef CPS2_Z80_1M
+            // word 0 is checked on the next beat from its latched copy (native_word0_bad)
++`ifdef CPS2_GFX96
++           // words 0 and 1 are checked from their latched copies; later words
++           // against the latched profile bits only
++           ddram_cnt>1 &&
++           ddram_dout[header_lane*8+:8] != native_expected_gfx({ddram_cnt[3:0],3'b000}+header_lane[6:0],native_sample32,native_z80_size,native_large_prg,native_gfx96))
++`else
+            ddram_cnt!=0 &&
+            ddram_dout[header_lane*8+:8] != native_expected_size({ddram_cnt[3:0],3'b000}+header_lane[6:0],native_early_wide,native_z80_size,native_large_prg))
++`endif
+ `elsif CPS2_PRG12
+            (ddram_cnt==0 ?
+             (ddram_dout[header_lane*8+:8] != native_expected_prg({ddram_cnt[3:0],3'b000}+header_lane[6:0],0,native_early_z80,native_early_prg) &&
+@@ -349,6 +390,9 @@ always @(posedge clk, posedge rst) begin
+             if(ddram_cnt<16 && header_word_bad) native_bad<=1;
+ `ifdef CPS2_Z80_1M
+             if(ddram_cnt==1 && native_word0_bad) native_bad<=1;
++`ifdef CPS2_GFX96
++            if(ddram_cnt==2 && native_word1_bad) native_bad<=1;
++`endif
+ `endif
+             // Either identity recognizes this profile; corrupting one cannot
+             // downgrade it into a legacy payload. Legacy versions 1/7f stay exact.

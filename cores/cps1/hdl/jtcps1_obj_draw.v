@@ -23,7 +23,9 @@ module jtcps1_obj_draw (
     input      [15:0]  obj_code,
     input      [15:0]  obj_attr,
     input      [ 8:0]  obj_hpos,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    input      [ 3:0]  obj_bank,
+`elsif CPS2_OBJEXT
     input      [ 2:0]  obj_bank,
 `else
     input      [ 1:0]  obj_bank,
@@ -42,7 +44,9 @@ module jtcps1_obj_draw (
 
     // ROM interface
     output reg [19:0]  rom_addr,    // up to 1 MB
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    output reg [ 3:0]  rom_bank,
+`elsif CPS2_OBJEXT
     output reg [ 2:0]  rom_bank,
 `else
     output reg [ 1:0]  rom_bank,

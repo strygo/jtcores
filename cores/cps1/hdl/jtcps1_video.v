@@ -42,7 +42,9 @@ module jtcps1_video(
     output             oram_clr,
     output             oram_cs,
     input      [15:0]  oram_data,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    input      [ 1:0]  oram_ext,
+`elsif CPS2_OBJEXT
     input              oram_ext,
 `endif
     `endif
@@ -106,7 +108,9 @@ module jtcps1_video(
     input              rom1_ok,
 
     output     [19:0]  rom0_addr,
-`ifdef CPS2_OBJEXT
+`ifdef CPS2_GFX96
+    output     [ 3:0]  rom0_bank,
+`elsif CPS2_OBJEXT
     output     [ 2:0]  rom0_bank,
 `else
     output     [ 1:0]  rom0_bank,

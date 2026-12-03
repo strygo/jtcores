@@ -199,6 +199,9 @@ reg [3:0] image_error=0; // 1 header, 2 extent/overflow; retained until reload
 `ifdef CPS2_QSND32
 reg native_sample32=0;
 reg [63:0] native_mirror=0;
+`ifdef CPS2_GFX96
+reg [63:0] native_mirror1=0;   // header bytes 8..15, checked one beat later
+`endif
 wire native_early_wide = ddram_cnt==1 ? ddram_dout[55:48]==3 : native_sample32;
 `ifdef CPS2_Z80_1M
 // Z80 size code: 0 = 256 KiB, 1 = 512 KiB, 2 = 1 MiB (PCM start relative to the Z80 start)
@@ -212,9 +215,24 @@ wire native_early_prg = 1'b0;
 wire [1:0] native_early_z80 = ddram_cnt!=0 ? native_z80_size :
     ddram_dout[31:16]==(native_early_prg ? 16'h3400 : 16'h2400) ? 2'd2 :
     ddram_dout[31:16]==(native_early_prg ? 16'h3200 : 16'h2200) ? 2'd1 : 2'd0;
+`ifdef CPS2_GFX96
+// Version 4 (header byte 14): the experimental 96 MiB graphics profile.
+reg native_gfx96=0;
+always @(posedge clk, posedge rst) begin
+    if(rst) native_gfx96<=0;
+    else if(new_rom_download) native_gfx96<=0;
+    else if(ddr_dwn && ddram_wait && !ddram_busy && ddram_dout_ready && ddram_page==0 && ddram_cnt==1)
+        native_gfx96<=ddram_dout[55:48]==4;
+end
+wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
+                         (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
+                         (native_large_prg ? 27'h400000 : 27'd0) +
+                         (native_gfx96 ? GFX96_EXTRA : 27'd0);
+`else
 wire [26:0] native_end = (native_sample32 ? NATIVE32_END : NATIVE_END) +
                          (native_z80_size==2'd2 ? 27'hc0000 : native_z80_size==2'd1 ? 27'h40000 : 27'd0) +
                          (native_large_prg ? 27'h400000 : 27'd0);
+`endif
 wire [63:0] native_delta = (native_z80_size==2'd2 ? 64'h0300030003000000 :
                             native_z80_size==2'd1 ? 64'h0100010001000000 : 64'd0) +
                            (native_large_prg ? 64'h1000100010001000 : 64'd0);
@@ -270,6 +288,9 @@ always @(posedge clk, posedge rst) begin
     else if(new_rom_download) begin native_sample32<=0; native_mirror<=0; end
     else if(ddr_dwn && ddram_wait && !ddram_busy && ddram_dout_ready && ddram_page==0) begin
         if(ddram_cnt==0) native_mirror<=ddram_dout;
+`ifdef CPS2_GFX96
+        if(ddram_cnt==1) native_mirror1<=ddram_dout;
+`endif
         if(ddram_cnt==1) native_sample32<=ddram_dout[55:48]==3;
     end
 end
@@ -282,6 +303,19 @@ reg header_word_bad;
 // native_bad through the size decode. Checked at beat 1, long before the
 // preflight decision at the end of the page.
 reg native_word0_bad;
+`ifdef CPS2_GFX96
+// Header bytes 8..15 (the version byte decides the profile) from their latched
+// copy and the latched profile bits only: no DDR read data reaches native_bad
+// through a profile decode. Checked at beat 2.
+reg native_word1_bad;
+integer word1_lane;
+always @(*) begin
+    native_word1_bad=0;
+    for(word1_lane=0;word1_lane<8;word1_lane=word1_lane+1)
+        if(native_mirror1[word1_lane*8+:8] != native_expected_gfx(7'd8+word1_lane[6:0],native_sample32,native_z80_size,native_large_prg,native_gfx96))
+            native_word1_bad=1;
+end
+`endif
 integer word0_lane;
 always @(*) begin
     native_word0_bad=0;
@@ -298,8 +332,15 @@ always @(*) begin
 `ifdef CPS2_QSND32
 `ifdef CPS2_Z80_1M
            // word 0 is checked on the next beat from its latched copy (native_word0_bad)
+`ifdef CPS2_GFX96
+           // words 0 and 1 are checked from their latched copies; later words
+           // against the latched profile bits only
+           ddram_cnt>1 &&
+           ddram_dout[header_lane*8+:8] != native_expected_gfx({ddram_cnt[3:0],3'b000}+header_lane[6:0],native_sample32,native_z80_size,native_large_prg,native_gfx96))
+`else
            ddram_cnt!=0 &&
            ddram_dout[header_lane*8+:8] != native_expected_size({ddram_cnt[3:0],3'b000}+header_lane[6:0],native_early_wide,native_z80_size,native_large_prg))
+`endif
 `elsif CPS2_PRG12
            (ddram_cnt==0 ?
             (ddram_dout[header_lane*8+:8] != native_expected_prg({ddram_cnt[3:0],3'b000}+header_lane[6:0],0,native_early_z80,native_early_prg) &&
@@ -349,6 +390,9 @@ always @(posedge clk, posedge rst) begin
             if(ddram_cnt<16 && header_word_bad) native_bad<=1;
 `ifdef CPS2_Z80_1M
             if(ddram_cnt==1 && native_word0_bad) native_bad<=1;
+`ifdef CPS2_GFX96
+            if(ddram_cnt==2 && native_word1_bad) native_bad<=1;
+`endif
 `endif
             // Either identity recognizes this profile; corrupting one cannot
             // downgrade it into a legacy payload. Legacy versions 1/7f stay exact.
