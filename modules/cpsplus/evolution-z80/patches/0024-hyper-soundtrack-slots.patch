@@ -322,10 +322,10 @@ index 000000000..dcdcfc208
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_disk.sv b/modules/cpsplus/hdl/cps_slot_disk.sv
 new file mode 100644
-index 000000000..daeec34fa
+index 000000000..428c2828a
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_disk.sv
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,189 @@
 +// Hyper EX fixed-layout v1. A new image admission is independent of CPU reset.
 +// Serial IOCTL 6 carries only the catalog and checksums. Disk 0 never enters here.
 +module cps_slot_disk #(
@@ -437,7 +437,9 @@ index 000000000..daeec34fa
 +                             owner==2 ? 15'd11260 : 15'd18986);
 +    assign lba={12'b0,number,6'b0};
 +    assign blocks=rounded[13:8]-1'b1;
-+    assign dynamic_mode=armed && board_ok && booted;
++    // Only a verified board and catalog can set booted, and either new
++    // transfer clears it. Keep the CRC comparison off the player mux.
++    assign dynamic_mode=booted;
 +    assign hold=armed && board_ok && !booted;
 +    assign accept=state==IDLE && booted && request && bank!=0 && present[bank];
 +    wire beat=wr && (state==RECEIVE || state==TAIL ||

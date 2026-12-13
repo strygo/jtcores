@@ -109,7 +109,9 @@ module cps_slot_disk #(
                              owner==2 ? 15'd11260 : 15'd18986);
     assign lba={12'b0,number,6'b0};
     assign blocks=rounded[13:8]-1'b1;
-    assign dynamic_mode=armed && board_ok && booted;
+    // Only a verified board and catalog can set booted, and either new
+    // transfer clears it. Keep the CRC comparison off the player mux.
+    assign dynamic_mode=booted;
     assign hold=armed && board_ok && !booted;
     assign accept=state==IDLE && booted && request && bank!=0 && present[bank];
     wire beat=wr && (state==RECEIVE || state==TAIL ||
