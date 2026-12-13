@@ -109,6 +109,12 @@ wire        cen16, cen16b, cen12, cen8, cen10b;
 wire        cpu_cen, cpu_cenb;
 wire        turbo, skip_en, video_flip;
 reg         rst_game;
+wire slot_hold, slot_replace, slot_mode, slot_start, slot_stop, slot_held, slot_fade;
+wire slot_ack, slot_rd, slot_done;
+wire [15:0] slot_arg, slot_ram;
+wire [127:0] slot_row;
+wire [28:0] slot_addr;
+wire [63:0] slot_data;
 
 // CPS+ arranged audio (cpsplus_top): gate over the suppressed QSound
 // handshake writes.  Constant 0 unless a pack is loaded and enabled.
@@ -149,7 +155,7 @@ jtframe_cen48 u_cen48(
 assign clk_gfx = clk;
 assign rst_gfx = rst;
 
-always @(posedge clk) rst_game <= hold_rst | rst48
+always @(posedge clk) rst_game <= hold_rst | rst48 | slot_hold
 `ifdef CPS2_UNIFIED
     | cpsp_game_hold
 `endif
@@ -226,7 +232,7 @@ jtcps2_main u_main(
     .oram_cs     ( main_oram_cs     ),
     .obank       ( obank            ),
     .oram_base   ( oram_base        ),
-    .ram_data    ( main_ram_data    ),
+    .ram_data    ( slot_ram         ),
     .ram_ok      ( main_ram_ok      ),
     // ROM access
     .rom_cs      ( main_rom_cs      ),
@@ -386,6 +392,7 @@ wire vol_up   = ~(coin[0] | joystick1[3]);
 wire vol_down = ~(coin[0] | joystick1[2]);
 
 jtcps15_sound u_sound(
+    .slot_replace(slot_replace),
     .rst        ( qsnd_rst          ),
     .clk48      ( clk48             ),
     .clk96      ( clk               ),
@@ -523,9 +530,26 @@ wire [2:0] cpsp_last_verb, cpsp_fst;
 wire [3:0] cpsp_end;
 wire       cpsp_last_ctrl, cpsp_fempty;
 
+cps_slot_unit u_slots(
+    .clk(clk), .rx(slot_rx), .tx(slot_tx), .game_reset(rst_game),
+    .native_ready(!cpsp_game_hold && !rst), .paused(~dip_pause),
+    .rom_wr(ioctl_rom && ioctl_wr), .rom_addr(ioctl_addr), .rom_data(ioctl_dout),
+    .ram_cs(main_ram_cs), .ram_ok(main_ram_ok), .ram_addr(ram_addr[15:1]),
+    .dout(main_dout), .ram(main_ram_data), .result(slot_ram),
+    .cs(main2qs_cs), .addr(main2qs_addr), .rnw(main_rnw), .dsn(dsn),
+    .hold(slot_hold), .replacing(slot_replace),
+    .mem_rd(slot_rd), .mem_addr(slot_addr), .finished(slot_done),
+    .mem_ack(slot_ack), .mem_data(slot_data), .dynamic_mode(slot_mode),
+    .start(slot_start), .stop(slot_stop), .held(slot_held), .fade(slot_fade),
+    .fade_arg(slot_arg), .row(slot_row)
+);
 cpsplus_top u_cpsplus(
+    .slot_mode(slot_mode), .slot_start(slot_start), .slot_stop(slot_stop),
+    .slot_held(slot_held), .slot_fade(slot_fade), .slot_arg(slot_arg), .slot_row(slot_row),
+    .slot_rd(slot_rd), .slot_addr(slot_addr), .slot_done(slot_done),
+    .slot_ack(slot_ack), .slot_data(slot_data),
 `ifdef CPS2_UNIFIED
-    .rst            ( cpsp_music_reset ),
+    .rst            ( slot_mode ? rst_game : cpsp_music_reset ),
 `else
     .rst            ( rst           ),
 `endif

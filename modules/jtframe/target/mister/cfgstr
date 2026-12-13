@@ -35,7 +35,7 @@ d5P1oAD,Crop Offset,0,2,4,8,10,12,-12,-10,-8,-6,-4,-2;
 {{ if .CORE_OSD }}
     {{ .CORE_OSD }}
 {{ end }}
-{{ if .CPSPLUS }}OEF,Arranged volume,100%,125%,150%,75%;{{ end }}
+{{ if .CPSPLUS }}HFS1,CPK,Hyper;HFS2,CPK,Ultra;HFS3,CPK,CPS1;h7P2,Soundtrack;h7HBP2T[64],Original;h7hBP2T[64],Original *;h8HCP2T[65],Arrange (Hyper);h8hCP2T[65],Arrange (Hyper) *;h9HDP2T[66],Arrange (Ultra);h9hDP2T[66],Arrange (Ultra) *;hAHEP2T[67],CPS-1 Soundtrack;hAhEP2T[67],CPS-1 Soundtrack *;OEF,Arranged volume,100%,125%,150%,75%;{{ end }}
 {{ if .JTFRAME_JOY1_POS }}          OIJ,Player 1 character,First,Second,Third,Fourth; {{ end }}
 {{ if .JTFRAME_OSD_VOL }}           O67,FX volume,high,highest,lowest,low; {{ end }}
 {{ if .JTFRAME_OSD_TEST }}          OA,Service mode,Off,On; {{ end }}

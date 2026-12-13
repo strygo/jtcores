@@ -40,6 +40,10 @@ module cpsplus_top #(parameter
     TRK_AW    = 7
 `endif
 )(
+    input slot_mode, slot_start, slot_stop, slot_held, slot_fade,
+    input [15:0] slot_arg, input [127:0] slot_row,
+    output slot_rd, output [28:0] slot_addr, output slot_done,
+    input slot_ack, input [63:0] slot_data,
     input             rst,
     input             clk,
 
@@ -127,6 +131,10 @@ wire        fade_trig, fade_loop_off, fade_stop_at0, restore_trig;
 wire [ 6:0] fade_target;
 wire [15:0] fade_arg;
 wire        pmem_rd, pmem_ack;
+wire [15:0] resident_rate;
+assign trk_rate = slot_mode ? 16'd48000 : resident_rate;
+assign slot_rd = pmem_rd & slot_mode;
+assign slot_addr = pmem_addr;
 wire [31:3] pmem_addr;
 wire [63:0] pmem_data;
 
@@ -151,7 +159,7 @@ cpsplus_trigger #(
     .TRIG_ROWS ( TRIG_ROWS ),
     .TRIG_AW   ( TRIG_AW   )
 ) u_trigger (
-    .rst        ( rst_i        ),
+    .rst        ( rst_i | slot_mode ),
     .clk        ( clk        ),
     .cen        ( 1'b1       ),
     .addr       ( main_addr  ),
@@ -183,7 +191,7 @@ cpsplus_ddr #(
     .TRIG_ROWS ( TRIG_ROWS ),
     .TRK_AW    ( TRK_AW    )
 ) u_ddr (
-    .rst            ( rst_i            ),
+    .rst            ( rst_i | slot_mode ),
     .clk            ( clk            ),
     .base_addr      ( base_addr      ),
     .base_indirect  ( base_indirect  ),
@@ -224,7 +232,7 @@ cpsplus_ddr #(
     .trk_gain       ( trk_gain       ),
     .trk_c1         ( trk_c1         ),
     .trk_c2         ( trk_c2         ),
-    .trk_rate       ( trk_rate       ),
+    .trk_rate       ( resident_rate  ),
     .trig_gain      ( trig_gain      ),
     .fade_law       ( fade_law       ),
     .fade_const1    ( fade_const1    ),
@@ -235,7 +243,7 @@ cpsplus_ddr #(
     .restore_trig   ( restore_trig   ),
     .fade_target    ( fade_target    ),
     .fade_arg       ( fade_arg       ),
-    .pmem_rd        ( pmem_rd        ),
+    .pmem_rd        ( pmem_rd & ~slot_mode ),
     .pmem_addr      ( pmem_addr      ),
     .pmem_data      ( pmem_data      ),
     .pmem_ack       ( pmem_ack       ),
@@ -253,41 +261,41 @@ cpsplus_player u_player (
     .clk            ( clk           ),
     .cen_sample     ( cen_sample    ),
     .cen_frame      ( cen_frame     ),
-    .start          ( pl_start      ),
-    .stop           ( pl_stop       ),
-    .osd_pause      ( osd_pause | pl_hold ),
-    .trk_addr       ( trk_addr      ),
-    .trk_len        ( trk_len       ),
-    .trk_loop_start ( trk_lstart    ),
-    .trk_loop_end   ( trk_lend      ),
-    .trk_stereo     ( trk_stereo    ),
-    .trk_codec      ( trk_codec     ),
-    .trk_gain       ( trk_gain      ),
-    .trk_c1         ( trk_c1        ),
-    .trk_c2         ( trk_c2        ),
-    .trig_gain      ( trig_gain     ),
-    .trk_xfade_en       ( trk_xfade_en   ),
-    .trk_loop_cnt       ( trk_loop_cnt   ),
+    .start ( slot_mode ? (slot_start) : (pl_start) ),
+    .stop ( slot_mode ? (slot_stop) : (pl_stop) ),
+    .osd_pause ( slot_mode ? (osd_pause | slot_held) : (osd_pause | pl_hold) ),
+    .trk_addr ( slot_mode ? (slot_row[31:0]) : (trk_addr) ),
+    .trk_len ( slot_mode ? ({8'd0,slot_row[55:32]}) : (trk_len) ),
+    .trk_loop_start ( slot_mode ? ({8'd0,slot_row[87:64]}) : (trk_lstart) ),
+    .trk_loop_end ( slot_mode ? ({8'd0,slot_row[119:96]}) : (trk_lend) ),
+    .trk_stereo ( slot_mode ? (1'b1) : (trk_stereo) ),
+    .trk_codec ( slot_mode ? (1'b0) : (trk_codec) ),
+    .trk_gain ( slot_mode ? (slot_row[62:56]) : (trk_gain) ),
+    .trk_c1 ( slot_mode ? (16'd7400) : (trk_c1) ),
+    .trk_c2 ( slot_mode ? (-16'sd3343) : (trk_c2) ),
+    .trig_gain ( slot_mode ? (slot_row[94:88]) : (trig_gain) ),
+    .trk_xfade_en ( slot_mode ? (1'b0) : (trk_xfade_en) ),
+    .trk_loop_cnt ( slot_mode ? (2'b00) : (trk_loop_cnt) ),
     .trk_loop_start_smp ( trk_lstart_smp ),
     .trk_loop_end_smp   ( trk_lend_smp   ),
-    .fade_law       ( fade_law      ),
-    .fade_const1    ( fade_const1   ),
-    .fade_const2    ( fade_const2   ),
-    .fade_trig      ( fade_trig     ),
-    .fade_target    ( fade_target   ),
-    .fade_arg       ( fade_arg      ),
-    .fade_loop_off  ( fade_loop_off ),
-    .fade_stop_at0  ( fade_stop_at0 ),
-    .restore_trig   ( restore_trig  ),
+    .fade_law ( slot_mode ? (2'd2) : (fade_law) ),
+    .fade_const1 ( slot_mode ? (32'd1092) : (fade_const1) ),
+    .fade_const2 ( slot_mode ? (32'd60) : (fade_const2) ),
+    .fade_trig ( slot_mode ? (slot_fade) : (fade_trig) ),
+    .fade_target ( slot_mode ? (7'd0) : (fade_target) ),
+    .fade_arg ( slot_mode ? (slot_arg) : (fade_arg) ),
+    .fade_loop_off ( slot_mode ? (1'b0) : (fade_loop_off) ),
+    .fade_stop_at0 ( slot_mode ? (1'b0) : (fade_stop_at0) ),
+    .restore_trig ( slot_mode ? (1'b0) : (restore_trig) ),
     .mem_rd         ( pmem_rd       ),
     .mem_addr       ( pmem_addr     ),
-    .mem_data       ( pmem_data     ),
-    .mem_ack        ( pmem_ack      ),
+    .mem_data ( slot_mode ? (slot_data) : (pmem_data) ),
+    .mem_ack ( slot_mode ? (slot_ack) : (pmem_ack) ),
     .audio_l        ( pl_audio_l    ),
     .audio_r        ( pl_audio_r    ),
     .sample_vld     ( sample_vld    ),
     .playing        ( playing       ),
-    .track_done     (               ),
+    .track_done     ( slot_done     ),
     .dbg_fst        ( dbg_fst       ),
     .dbg_end        ( dbg_end       ),
     .dbg_fempty     ( dbg_fempty    )
