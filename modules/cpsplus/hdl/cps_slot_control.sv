@@ -14,7 +14,7 @@ module cps_slot_control(
 );
     localparam IDLE=0, LOOK=1, RESOLVE=2, FILL=3;
     reg [1:0] state, requested, playing_key;
-    
+
     reg [15:0] argument;
     reg last_wr, switching, fading;
     wire [3:0] mask={present,1'b1};

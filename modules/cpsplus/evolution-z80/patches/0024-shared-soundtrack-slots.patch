@@ -351,7 +351,7 @@ index 000000000..67dc0d919
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_control.sv b/modules/cpsplus/hdl/cps_slot_control.sv
 new file mode 100644
-index 000000000..035a152c6
+index 000000000..a4b33284f
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_control.sv
 @@ -0,0 +1,122 @@
@@ -371,7 +371,7 @@ index 000000000..035a152c6
 +);
 +    localparam IDLE=0, LOOK=1, RESOLVE=2, FILL=3;
 +    reg [1:0] state, requested, playing_key;
-+    
++
 +    reg [15:0] argument;
 +    reg last_wr, switching, fading;
 +    wire [3:0] mask={present,1'b1};

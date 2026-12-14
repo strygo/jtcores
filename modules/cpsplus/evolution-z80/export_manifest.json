@@ -39,7 +39,7 @@
     "modules/cpsplus/evolution-z80/patches/0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "modules/cpsplus/evolution-z80/patches/0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "modules/cpsplus/evolution-z80/patches/0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "c4a270e887ab09f019c6671f576e3001317e37f85b752bba96deed8d017f3c02",
+    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "14a71611c61551662d52ed6f14f48a444efa39a644263b6a79663cd0df3de5db",
     "modules/cpsplus/evolution-z80/preflight_validation.json": "61417bc81dcac4e91b9689391cca2700ba21027755b3b9fe350d21d4c1c33ef4",
     "modules/cpsplus/evolution-z80/source.json": "39beadd20463fe14c4809497a65b507efec8f53a5a578158f90b7c6b2f16c08a",
     "modules/cpsplus/evolution-z80/unified_validation.json": "65229b3ed07c323b1c6531c099fd422d5aeeb5a608a2c088fd3c718c4df8a45c",
@@ -81,7 +81,7 @@
     "0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "0024-shared-soundtrack-slots.patch": "c4a270e887ab09f019c6671f576e3001317e37f85b752bba96deed8d017f3c02"
+    "0024-shared-soundtrack-slots.patch": "14a71611c61551662d52ed6f14f48a444efa39a644263b6a79663cd0df3de5db"
   },
   "private_use": "Experimental Shared CPS-2 slots. No public release or shared core update.",
   "program_mib_supported": [
@@ -106,7 +106,7 @@
     "cores/cps2/hdl/jtcps2_objram.v": "eb687c11bb16bde75a69a52a975b1bac0940e6c32ba0858dbc00cba916676224",
     "modules/cpsplus/hdl/cps_slot_bindings.sv": "2cc86b6877657994a24e2bd1efa5f0a0239f839949e0459501579652becaf604",
     "modules/cpsplus/hdl/cps_slot_cache.sv": "5126253413b9e7719f169b7533471c2e6912e48c4b3fecd7e4ff8915358125e6",
-    "modules/cpsplus/hdl/cps_slot_control.sv": "4bcd7c9ef3aed1ba4537492b356543f43101dc068684202e4870532eeee6ca52",
+    "modules/cpsplus/hdl/cps_slot_control.sv": "7b4c2c7d85e495c46b4bded737ced6f2a70fab8ac29a8d4b29565eba7f6a328c",
     "modules/cpsplus/hdl/cps_slot_disk.sv": "6d43485aeb7bb2d8baeb671cfd91259cd97d80ab1215c166f22114ba08fd66df",
     "modules/cpsplus/hdl/cps_slot_menu.sv": "ed4f28a6c6fd916dd7b93481d534e1c19c605f058d5b9f2798e67562db1227a0",
     "modules/cpsplus/hdl/cps_slot_position.sv": "940107b71546e889cadfdac56b5b68d398197b60def048f4ab38d79fa3db4d96",
