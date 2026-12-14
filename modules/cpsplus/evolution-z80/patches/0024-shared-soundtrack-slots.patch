@@ -52,10 +52,10 @@ index 293dc92cb..198d47384 100644
      .clk        ( clk48       ),
      .cen        ( cen_extra   ),
 diff --git a/cores/cps2/cfg/files.yaml b/cores/cps2/cfg/files.yaml
-index 6f8bf6023..1575a68b3 100644
+index 6f8bf6023..1a123d56b 100644
 --- a/cores/cps2/cfg/files.yaml
 +++ b/cores/cps2/cfg/files.yaml
-@@ -30,6 +30,15 @@ jtframe:
+@@ -30,6 +30,16 @@ jtframe:
  cpsplus:
    - get:
        - cpsplus_top.v
@@ -64,6 +64,7 @@ index 6f8bf6023..1575a68b3 100644
 +      - cps_slot_disk.sv
 +      - cps_slot_menu.sv
 +      - cps_slot_bindings.sv
++      - cps_slot_audio.sv
 +      - cps_slot_stream.sv
 +      - cps_slot_position.sv
 +      - cps_slot_unit.sv
@@ -72,13 +73,14 @@ index 6f8bf6023..1575a68b3 100644
        - cpsplus_ddr.v
        - cpsplus_player.v
 diff --git a/cores/cps2/hdl/jtcps2_game.v b/cores/cps2/hdl/jtcps2_game.v
-index 255ba92db..2a3b9b20c 100644
+index 255ba92db..904157e46 100644
 --- a/cores/cps2/hdl/jtcps2_game.v
 +++ b/cores/cps2/hdl/jtcps2_game.v
-@@ -109,6 +109,13 @@ wire        cen16, cen16b, cen12, cen8, cen10b;
+@@ -109,6 +109,14 @@ wire        cen16, cen16b, cen12, cen8, cen10b;
  wire        cpu_cen, cpu_cenb;
  wire        turbo, skip_en, video_flip;
  reg         rst_game;
++wire slot_probe, slot_port, slot_word, slot_override; wire [4:1] slot_reg; wire [15:0] slot_reply;
 +wire [3:0] slot_profile; wire [2:0] slot_cap; wire [7:0] slot_sound; wire slot_gate;
 +wire slot_hold, slot_replace, slot_mode, slot_start, slot_stop, slot_held, slot_fade;
 +wire slot_ack, slot_rd, slot_done;
@@ -89,7 +91,7 @@ index 255ba92db..2a3b9b20c 100644
  
  // CPS+ arranged audio (cpsplus_top): gate over the suppressed QSound
  // handshake writes.  Constant 0 unless a pack is loaded and enabled.
-@@ -149,7 +156,7 @@ jtframe_cen48 u_cen48(
+@@ -149,7 +157,7 @@ jtframe_cen48 u_cen48(
  assign clk_gfx = clk;
  assign rst_gfx = rst;
  
@@ -98,15 +100,16 @@ index 255ba92db..2a3b9b20c 100644
  `ifdef CPS2_UNIFIED
      | cpsp_game_hold
  `endif
-@@ -164,6 +171,7 @@ wire busack_cpu;
+@@ -164,6 +172,8 @@ wire busack_cpu;
  assign busack = busack_cpu | turbo;
  
  jtcps2_main u_main(
++    .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg), .override_read(slot_override), .reply(slot_reply),
 +    .slot_cap(slot_cap),
  `ifdef CPS2_PRG8
      .prog_ext    ( prog_ext         ),
  `endif
-@@ -226,7 +234,7 @@ jtcps2_main u_main(
+@@ -226,7 +236,7 @@ jtcps2_main u_main(
      .oram_cs     ( main_oram_cs     ),
      .obank       ( obank            ),
      .oram_base   ( oram_base        ),
@@ -115,7 +118,7 @@ index 255ba92db..2a3b9b20c 100644
      .ram_ok      ( main_ram_ok      ),
      // ROM access
      .rom_cs      ( main_rom_cs      ),
-@@ -386,6 +394,7 @@ wire vol_up   = ~(coin[0] | joystick1[3]);
+@@ -386,6 +396,7 @@ wire vol_up   = ~(coin[0] | joystick1[3]);
  wire vol_down = ~(coin[0] | joystick1[2]);
  
  jtcps15_sound u_sound(
@@ -123,7 +126,7 @@ index 255ba92db..2a3b9b20c 100644
      .rst        ( qsnd_rst          ),
      .clk48      ( clk48             ),
      .clk96      ( clk               ),
-@@ -399,10 +408,10 @@ jtcps15_sound u_sound(
+@@ -399,10 +410,10 @@ jtcps15_sound u_sound(
  
      // Interface with main CPU
      .main_addr  ( main2qs_addr      ),
@@ -136,7 +139,7 @@ index 255ba92db..2a3b9b20c 100644
      .main_buse_n( ~main2qs_cs       ),
      .main_busakn( main_busakn       ),
      .main_waitn ( main_waitn        ),
-@@ -523,9 +532,27 @@ wire [2:0] cpsp_last_verb, cpsp_fst;
+@@ -523,9 +534,28 @@ wire [2:0] cpsp_last_verb, cpsp_fst;
  wire [3:0] cpsp_end;
  wire       cpsp_last_ctrl, cpsp_fempty;
  
@@ -145,7 +148,8 @@ index 255ba92db..2a3b9b20c 100644
 +    .native_ready(!cpsp_game_hold && !rst), .paused(~dip_pause),
 +    .rom_wr(ioctl_rom && ioctl_wr), .rom_addr(ioctl_addr), .rom_data(ioctl_dout),
 +    .ram_cs(main_ram_cs), .ram_ok(main_ram_ok), .ram_addr(ram_addr), .vram_cs(main_vram_cs),
-+    .dout(main_dout), .ram(main_ram_data), .result(slot_ram), .gate(slot_gate), .sound_data(slot_sound),
++    .dout(main_dout), .ram(main_ram_data), .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg), .override_read(slot_override), .reply(slot_reply),
++    .result(slot_ram), .gate(slot_gate), .sound_data(slot_sound),
 +    .profile(slot_profile), .capability(slot_cap),
 +    .cs(main2qs_cs), .addr(main2qs_addr), .rnw(main_rnw), .dsn(dsn),
 +    .hold(slot_hold), .replacing(slot_replace),
@@ -166,22 +170,27 @@ index 255ba92db..2a3b9b20c 100644
      .rst            ( rst           ),
  `endif
 diff --git a/cores/cps2/hdl/jtcps2_main.v b/cores/cps2/hdl/jtcps2_main.v
-index 5cd333594..504650213 100644
+index 5cd333594..f0bd4d783 100644
 --- a/cores/cps2/hdl/jtcps2_main.v
 +++ b/cores/cps2/hdl/jtcps2_main.v
-@@ -18,6 +18,7 @@
+@@ -18,6 +18,9 @@
  
  module jtcps2_main(
      input              rst,
 +    input [2:0] slot_cap,
++    output probe_cs, port_cs, word_cycle, output [4:1] port_addr,
++    input override_read, input [15:0] reply,
      input              clk,
      input              clk_rom,
      output             cpu_cen,
-@@ -361,6 +362,11 @@ always @(posedge clk) begin
+@@ -361,6 +364,14 @@ always @(posedge clk) begin
                  in2_cs ? in2 : 16'hFFFF ));
  end
  
 +// Only 68000 data space sees a capability. Never modify a ROM or opcode.
++cps_slot_decode audio_decode(
++    .bus_cycle(!ASn && BGACKn),.fc(FC),.strobes_n({UDSn,LDSn}),.address(A),
++    .probe_cs(probe_cs),.port_cs(port_cs),.word_cycle(word_cycle),.port_addr(port_addr));
 +wire slot_data_read=RnW && (FC==3'b001 || FC==3'b101);
 +wire [15:0] slot_rom=slot_data_read && slot_cap==1 && {A,1'b0}==24'h3db65a ?
 +    {8'd1,rom_dec[7:0]} : slot_data_read && slot_cap[0] && |slot_cap[2:1] && {A,1'b0}==24'ha0000e ?
@@ -189,15 +198,116 @@ index 5cd333594..504650213 100644
  // Data bus input
  reg  [15:0] cpu_din;
  
-@@ -371,7 +377,7 @@ always @(posedge clk) begin
+@@ -369,9 +380,9 @@ always @(posedge clk) begin
+     if(rst) begin
+         cpu_din <= 16'hffff;
      end else begin
-         cpu_din <= sys_cs ? sys_data : (
+-        cpu_din <= sys_cs ? sys_data : (
++        cpu_din <= override_read ? reply : sys_cs ? sys_data : (
                     (ram_cs | vram_cs | oram_cs ) ? ram_data : (
 -                    rom_cs      ? rom_dec  : (
 +                    rom_cs      ? slot_rom  : (
                      ppu2_cs     ? mmr_dout : (
                      vol_cs      ? {3'b111, volume }    : (
                      main2qs_cs  ? {8'hff, main2qs_din} :
+diff --git a/modules/cpsplus/hdl/cps_slot_audio.sv b/modules/cpsplus/hdl/cps_slot_audio.sv
+new file mode 100644
+index 000000000..6c259a18a
+--- /dev/null
++++ b/modules/cpsplus/hdl/cps_slot_audio.sv
+@@ -0,0 +1,92 @@
++module cps_slot_decode(
++    input wire bus_cycle, input wire [2:0] fc, input wire [1:0] strobes_n,
++    input wire [23:1] address,
++    output wire probe_cs, port_cs, word_cycle, output wire [4:1] port_addr
++);
++    wire data_cycle=bus_cycle && (fc==1 || fc==5) && !(&strobes_n);
++    assign probe_cs=data_cycle && address==23'h7f8000;
++    assign port_cs=data_cycle && address[23:5]==19'h34000;
++    assign port_addr=address[4:1];
++    assign word_cycle=strobes_n==0;
++endmodule
++
++// The real RAM still owns all FF0000 writes and DTACK. Hold a sampled
++// answer across wait states, and advance only once per data transfer.
++module cps_slot_audio(
++    input wire clk, reset, enabled, probe_cs, port_cs, word_cycle, rnw,
++    input wire [4:1] port_addr, input wire [15:0] dout,
++    input wire [3:1] present, input wire [1:0] active, requested,
++    input wire [3:0] buttons, input wire mapped,
++    output wire override_read, output reg [15:0] reply,
++    output wire select_key, output wire [1:0] choice
++);
++    reg [2:0] phase;
++    reg taken, answered, invalid;
++    reg [15:0] held_reply, seq, query, result;
++    reg [3:1] seen;
++    reg [1:0] applied, wanted;
++    wire online=phase==4;
++    wire [3:0] mask={present,1'b1};
++    wire pending=active!=requested;
++    wire changed=seen!=present || applied!=active || wanted!=requested;
++    wire write=port_cs && enabled && online && word_cycle && !taken && !rnw;
++    wire select_write=write && port_addr==10;
++    wire valid=dout<4 && mask[dout[1:0]];
++    assign select_key=select_write && valid;
++    assign choice=dout[1:0];
++    wire answer=probe_cs && word_cycle && (phase==2 || phase==3);
++    assign override_read=enabled && rnw && (taken ? answered && (probe_cs || port_cs) :
++                         answer || (port_cs && word_cycle && online));
++    always @* begin
++        reply=0;
++        if(taken) reply=held_reply;
++        else if(probe_cs) reply=phase==2 ? 16'h4155 : 16'h4421;
++        else case(port_addr)
++            0: reply=16'h4350;
++            1: reply=16'h0100;
++            2: reply=7;
++            3: reply=16'h4801;
++            4: reply=changed ? (seq | 16'd1) : seq;
++            6: reply={12'd0,mask};
++            7: reply={14'd0,active};
++            8: reply=pending ? {14'd0,requested} : 16'hffff;
++            9: reply={12'd0,!(|present),invalid,pending,1'b1};
++            12: reply=query;
++            13: reply=result;
++            default: ;
++        endcase
++    end
++    always @(posedge clk) begin
++        if(reset || !enabled) begin
++            taken<=0; answered<=0; phase<=0; seq<=2; invalid<=0;
++            applied<=0; wanted<=0; seen<=0; query<=0; result<=0;
++        end else begin
++            taken<=port_cs || probe_cs;
++            if(!taken) begin
++                held_reply<=reply;
++                answered<=override_read;
++                if(probe_cs && !online) begin
++                    if(!word_cycle) phase<=0;
++                    else case(phase)
++                        0: phase<=!rnw && dout==16'h4350 ? 1 : 0;
++                        1: phase<=!rnw && dout==16'h2b3f ? 2 : 0;
++                        2: phase<=rnw ? 3 : 0;
++                        3: phase<=rnw ? 4 : 0;
++                        default: phase<=0;
++                    endcase
++                end
++            end
++            applied<=active; wanted<=requested; seen<=present;
++            if(changed || select_write || |(buttons & mask)) begin
++                invalid<=select_write && !valid;
++                result<=0;
++                seq<=seq==16'hfffe ? 16'd2 : seq+16'd2;
++            end else if(write && port_addr==11) begin
++                query<=dout;
++                result<=pending || invalid ? 0 : 1;
++            end else if(result==1) begin
++                result<=active!=0 && mask[active] && mapped ? 3 : 2;
++            end
++        end
++    end
++endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_bindings.sv b/modules/cpsplus/hdl/cps_slot_bindings.sv
 new file mode 100644
 index 000000000..db90eb426
@@ -368,7 +478,7 @@ index 000000000..67dc0d919
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_control.sv b/modules/cpsplus/hdl/cps_slot_control.sv
 new file mode 100644
-index 000000000..217263e26
+index 000000000..d4a4ed359
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_control.sv
 @@ -0,0 +1,123 @@
@@ -381,13 +491,13 @@ index 000000000..217263e26
 +    input wire takeover, bridge_stop, input wire [255:0] ff_play,
 +    output reg [15:0] cmd, output wire issue, gate, output wire [7:0] sound_data,
 +    input wire select_key, input wire [1:0] choice,
-+    output reg [1:0] active, output reg [1:0] target, output reg [11:0] cue,
++    output reg [1:0] active, requested, output reg [1:0] target, output reg [11:0] cue,
 +    input wire [127:0] entry, input wire entry_valid, primed,
 +    output reg [127:0] row, output reg prepare, flush, start, stop,
 +    output reg held, replacing, fade, output reg [15:0] fade_arg
 +);
 +    localparam IDLE=0, LOOK=1, RESOLVE=2, FILL=3;
-+    reg [1:0] state, requested, playing_key;
++    reg [1:0] state, playing_key;
 +
 +    reg [15:0] argument;
 +    reg last_wr, switching, fading;
@@ -497,10 +607,10 @@ index 000000000..217263e26
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_disk.sv b/modules/cpsplus/hdl/cps_slot_disk.sv
 new file mode 100644
-index 000000000..718a8f0a4
+index 000000000..b9836a167
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_disk.sv
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,299 @@
 +// Shared CPS-2 reader. A new image admission is independent of CPU reset.
 +// IOCTL 6 carries either a legacy catalog or the CPSM slot IDs. Disk 0 stays native.
 +module cps_slot_disk #(
@@ -513,7 +623,8 @@ index 000000000..718a8f0a4
 +    input wire [3:1] ack, input wire wr, input wire [13:0] addr, input wire [7:0] data,
 +    output reg [3:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
 +    output wire hold, output reg [3:1] present, output wire dynamic_mode, streaming,
-+    output reg [3:0] profile,
++    output reg [3:0] profile, output reg device_mode,
++    input wire [1:0] applied_key, input wire [15:0] query_data, output reg mapped,
 +    output reg [255:0] ff_play, ff_loops,
 +    input wire [1:0] lookup, input wire [11:0] cue, output reg [127:0] entry,
 +    output reg entry_valid,
@@ -548,6 +659,39 @@ index 000000000..718a8f0a4
 +    cps_slot_bindings bindings(.board_n(board_n),.board_sum(~board_crc),
 +        .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids));
 +    wire [31:0] next_crc=crc(board_crc,rom_data);
++    // CPSM4 binds the actual launch to a checked board layout, independently
++    // of the program revision. The two approved envelopes locate the
++    // same 256 KiB sound region after either 4 or 8 MiB of main code.
++    reg [31:0] layout_crc, sound_crc;
++    reg extended;
++    reg [63:0] identity;
++    reg [127:0] contract;
++    wire [26:0] sound_base=extended ? 27'h800080 : 27'h400040;
++    wire [31:0] next_sound=crc(rom_addr==sound_base ? 32'hffffffff : sound_crc,rom_data);
++    wire compatible=extended ?
++        board_n==27'h5842080 && (~sound_crc==32'h3668bb9f || ~sound_crc==32'h39dcefcf) :
++        board_n==27'h2c42040 && layout_crc==32'h9126fbe6 &&
++            (~sound_crc==32'hf4b0729e || ~sound_crc==32'hfb0426ce);
++    wire device_match=compatible && desc_n==24 &&
++        contract==128'h0000010000030801000301044d535043 &&
++        identity=={~board_crc,5'b0,board_n};
++    // A synchronous one-bit mirror avoids contention with the streaming
++    // lookup/CRC port. A bank is visible only after its complete admission.
++    reg playable[0:767];
++    wire [9:0] probe_index={applied_key==0 ? 2'd0 : applied_key-2'd1,query_data[7:0]};
++    always @(posedge clk) begin
++        if(stream_wr && stream_dest>=8 && stream_dest<776)
++            playable[stream_dest[9:0]-10'd8]<=|stream_row[31:0];
++        mapped<=applied_key!=0 && query_data<256 && playable[probe_index];
++        if(rom_wr && rom_addr==63) layout_crc<=~next_crc;
++        if(rom_wr && rom_addr==127) extended<=~next_crc==32'h3bb90bc3;
++        if(rom_wr && rom_addr>=sound_base && rom_addr<sound_base+27'h40000)
++            sound_crc<=next_sound;
++        if(catalog && cat_wr) begin
++            if(cat_addr<16) contract<={cat_data,contract[127:8]};
++            else if(cat_addr<24) identity<={cat_data,identity[63:8]};
++        end
++    end
 +    wire [3:1] wanted=profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
 +    wire [14:0] check_base=profile==1 ? 15'd3104 :
 +        profile>=9 ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
@@ -601,7 +745,7 @@ index 000000000..718a8f0a4
 +                default: ;
 +            endcase
 +        end
-+        if(reset || fresh || catalog) record_ids<=0;
++        if(reset || fresh || catalog) begin record_ids<=0; device_mode<=0; end
 +        if(reset) begin
 +            board_n<=0; board_bad<=1; board_crc<='1; hyper<=0;
 +            desc_n<=0; desc_bad<=1; desc_crc<='1; downloading<=0; armed<=0; profile<=0;
@@ -625,9 +769,11 @@ index 000000000..718a8f0a4
 +                desc_n<=desc_n+1'b1;
 +                desc_crc<=crc(desc_crc,cat_data);
 +            end
-+            if(downloading && !catalog && !fresh && !board_bad && !desc_bad) begin
-+                profile<=match; record_ids<=ids;
-+                armed<=|match;
++            if(downloading && !catalog && !rom_wr && !board_bad && !desc_bad) begin
++                device_mode<=device_match;
++                profile<=device_match ? 4'd1 : match;
++                record_ids<=device_match ? contract[87:64] : ids;
++                armed<=device_match || |match;
 +            end
 +        end
 +    end
@@ -1077,16 +1223,18 @@ index 000000000..e33700c94
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_unit.sv b/modules/cpsplus/hdl/cps_slot_unit.sv
 new file mode 100644
-index 000000000..93b5ec46c
+index 000000000..bf4325c95
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_unit.sv
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,63 @@
 +// Stock Main image transport, 96 MHz game and HPS clocks on CPS-2.
 +// Host pins are packed only across the generic JTFRAME game boundary.
 +module cps_slot_unit #(
 +    parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
 +)(
 +    input wire clk, game_reset, native_ready, paused,
++    input wire probe_cs, port_cs, word_cycle, input wire [4:1] port_addr,
++    output wire override_read, output wire [15:0] reply,
 +    input wire [133:0] rx, output wire [49:0] tx,
 +    input wire rom_wr, input wire [26:0] rom_addr, input wire [7:0] rom_data,
 +    input wire ram_cs, vram_cs, ram_ok, rnw, input wire [1:0] dsn, input wire [17:1] ram_addr,
@@ -1107,7 +1255,9 @@ index 000000000..93b5ec46c
 +    wire [3:0] osd;
 +    wire [31:0] lba;
 +    wire [5:0] blocks;
-+    wire [1:0] choice, active, target, bank;
++    wire [1:0] choice, active, target, bank, requested, port_choice, menu_choice;
++    wire device_mode, mapped, port_select, menu_select;
++    wire [15:0] menu_result;
 +    wire [11:0] cue;
 +    wire [15:0] cmd;
 +    wire issue, takeover, bridge_stop, entry_valid;
@@ -1129,9 +1279,14 @@ index 000000000..93b5ec46c
 +    assign tx={rd,lba,blocks,1'b1,labels,active,choices,|choices};
 +    assign capability=reset || !present[1] ? 0 :
 +        profile==7 ? 1 : profile==9 ? 5 : profile==10 ? 3 : 0;
++    assign choice=device_mode ? port_choice : menu_choice;
++    assign select_key=device_mode ? port_select : menu_select;
++    assign result=device_mode ? ram : menu_result;
++    cps_slot_audio audio(.enabled(device_mode),.select_key(port_select),.choice(port_choice),.*);
 +    cps_slot_disk #(.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) disk(
-+        .reset(powerup),.lookup(target),.addr(sd_addr),.*);
-+    cps_slot_menu menu(.addr(ram_addr),.*);
++        .reset(powerup),.lookup(target),.applied_key(active),.query_data(dout),.addr(sd_addr),.*);
++    cps_slot_menu menu(.addr(ram_addr),.reset(reset || device_mode),
++        .choice(menu_choice),.select_key(menu_select),.result(menu_result),.*);
 +    cps_slot_control control(.data(dout[7:0]),.*);
 +    cps_slot_cache cache(.commit(start),.*);
 +endmodule

@@ -10,7 +10,8 @@ module cps_slot_disk #(
     input wire [3:1] ack, input wire wr, input wire [13:0] addr, input wire [7:0] data,
     output reg [3:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
     output wire hold, output reg [3:1] present, output wire dynamic_mode, streaming,
-    output reg [3:0] profile,
+    output reg [3:0] profile, output reg device_mode,
+    input wire [1:0] applied_key, input wire [15:0] query_data, output reg mapped,
     output reg [255:0] ff_play, ff_loops,
     input wire [1:0] lookup, input wire [11:0] cue, output reg [127:0] entry,
     output reg entry_valid,
@@ -45,6 +46,39 @@ module cps_slot_disk #(
     cps_slot_bindings bindings(.board_n(board_n),.board_sum(~board_crc),
         .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids));
     wire [31:0] next_crc=crc(board_crc,rom_data);
+    // CPSM4 binds the actual launch to a checked board layout, independently
+    // of the program revision. The two approved envelopes locate the
+    // same 256 KiB sound region after either 4 or 8 MiB of main code.
+    reg [31:0] layout_crc, sound_crc;
+    reg extended;
+    reg [63:0] identity;
+    reg [127:0] contract;
+    wire [26:0] sound_base=extended ? 27'h800080 : 27'h400040;
+    wire [31:0] next_sound=crc(rom_addr==sound_base ? 32'hffffffff : sound_crc,rom_data);
+    wire compatible=extended ?
+        board_n==27'h5842080 && (~sound_crc==32'h3668bb9f || ~sound_crc==32'h39dcefcf) :
+        board_n==27'h2c42040 && layout_crc==32'h9126fbe6 &&
+            (~sound_crc==32'hf4b0729e || ~sound_crc==32'hfb0426ce);
+    wire device_match=compatible && desc_n==24 &&
+        contract==128'h0000010000030801000301044d535043 &&
+        identity=={~board_crc,5'b0,board_n};
+    // A synchronous one-bit mirror avoids contention with the streaming
+    // lookup/CRC port. A bank is visible only after its complete admission.
+    reg playable[0:767];
+    wire [9:0] probe_index={applied_key==0 ? 2'd0 : applied_key-2'd1,query_data[7:0]};
+    always @(posedge clk) begin
+        if(stream_wr && stream_dest>=8 && stream_dest<776)
+            playable[stream_dest[9:0]-10'd8]<=|stream_row[31:0];
+        mapped<=applied_key!=0 && query_data<256 && playable[probe_index];
+        if(rom_wr && rom_addr==63) layout_crc<=~next_crc;
+        if(rom_wr && rom_addr==127) extended<=~next_crc==32'h3bb90bc3;
+        if(rom_wr && rom_addr>=sound_base && rom_addr<sound_base+27'h40000)
+            sound_crc<=next_sound;
+        if(catalog && cat_wr) begin
+            if(cat_addr<16) contract<={cat_data,contract[127:8]};
+            else if(cat_addr<24) identity<={cat_data,identity[63:8]};
+        end
+    end
     wire [3:1] wanted=profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
     wire [14:0] check_base=profile==1 ? 15'd3104 :
         profile>=9 ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
@@ -98,7 +132,7 @@ module cps_slot_disk #(
                 default: ;
             endcase
         end
-        if(reset || fresh || catalog) record_ids<=0;
+        if(reset || fresh || catalog) begin record_ids<=0; device_mode<=0; end
         if(reset) begin
             board_n<=0; board_bad<=1; board_crc<='1; hyper<=0;
             desc_n<=0; desc_bad<=1; desc_crc<='1; downloading<=0; armed<=0; profile<=0;
@@ -122,9 +156,11 @@ module cps_slot_disk #(
                 desc_n<=desc_n+1'b1;
                 desc_crc<=crc(desc_crc,cat_data);
             end
-            if(downloading && !catalog && !fresh && !board_bad && !desc_bad) begin
-                profile<=match; record_ids<=ids;
-                armed<=|match;
+            if(downloading && !catalog && !rom_wr && !board_bad && !desc_bad) begin
+                device_mode<=device_match;
+                profile<=device_match ? 4'd1 : match;
+                record_ids<=device_match ? contract[87:64] : ids;
+                armed<=device_match || |match;
             end
         end
     end

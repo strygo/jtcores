@@ -7,13 +7,13 @@ module cps_slot_control(
     input wire takeover, bridge_stop, input wire [255:0] ff_play,
     output reg [15:0] cmd, output wire issue, gate, output wire [7:0] sound_data,
     input wire select_key, input wire [1:0] choice,
-    output reg [1:0] active, output reg [1:0] target, output reg [11:0] cue,
+    output reg [1:0] active, requested, output reg [1:0] target, output reg [11:0] cue,
     input wire [127:0] entry, input wire entry_valid, primed,
     output reg [127:0] row, output reg prepare, flush, start, stop,
     output reg held, replacing, fade, output reg [15:0] fade_arg
 );
     localparam IDLE=0, LOOK=1, RESOLVE=2, FILL=3;
-    reg [1:0] state, requested, playing_key;
+    reg [1:0] state, playing_key;
 
     reg [15:0] argument;
     reg last_wr, switching, fading;

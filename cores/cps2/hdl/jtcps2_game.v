@@ -109,6 +109,7 @@ wire        cen16, cen16b, cen12, cen8, cen10b;
 wire        cpu_cen, cpu_cenb;
 wire        turbo, skip_en, video_flip;
 reg         rst_game;
+wire slot_probe, slot_port, slot_word, slot_override; wire [4:1] slot_reg; wire [15:0] slot_reply;
 wire [3:0] slot_profile; wire [2:0] slot_cap; wire [7:0] slot_sound; wire slot_gate;
 wire slot_hold, slot_replace, slot_mode, slot_start, slot_stop, slot_held, slot_fade;
 wire slot_ack, slot_rd, slot_done;
@@ -171,6 +172,7 @@ wire busack_cpu;
 assign busack = busack_cpu | turbo;
 
 jtcps2_main u_main(
+    .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg), .override_read(slot_override), .reply(slot_reply),
     .slot_cap(slot_cap),
 `ifdef CPS2_PRG8
     .prog_ext    ( prog_ext         ),
@@ -537,7 +539,8 @@ cps_slot_unit u_slots(
     .native_ready(!cpsp_game_hold && !rst), .paused(~dip_pause),
     .rom_wr(ioctl_rom && ioctl_wr), .rom_addr(ioctl_addr), .rom_data(ioctl_dout),
     .ram_cs(main_ram_cs), .ram_ok(main_ram_ok), .ram_addr(ram_addr), .vram_cs(main_vram_cs),
-    .dout(main_dout), .ram(main_ram_data), .result(slot_ram), .gate(slot_gate), .sound_data(slot_sound),
+    .dout(main_dout), .ram(main_ram_data), .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg), .override_read(slot_override), .reply(slot_reply),
+    .result(slot_ram), .gate(slot_gate), .sound_data(slot_sound),
     .profile(slot_profile), .capability(slot_cap),
     .cs(main2qs_cs), .addr(main2qs_addr), .rnw(main_rnw), .dsn(dsn),
     .hold(slot_hold), .replacing(slot_replace),
