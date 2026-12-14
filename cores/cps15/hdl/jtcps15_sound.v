@@ -22,6 +22,7 @@ module jtcps15_sound(
     input             clk48,
     input             cen8,
     input             vol_up,
+    input [3:0] slot_profile, input slot_replace,
     input             vol_down,
     output reg [12:0] volume, // volume moves in 2dB steps
     // Decode keys
@@ -125,6 +126,11 @@ reg         base_sample;
 reg         last_pids_n;
 reg         rom_okl, last_romcs;
 
+wire mute_read, slot_gain; wire [15:0] slot_ix;
+cps_slot_writer u_slot_writer(
+    .clk(clk48),.reset(rst),.replace_music(slot_replace),.z80_bus(main_busn),
+    .m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),.address(A),.override_read(mute_read),
+    .profile(slot_profile),.ix(slot_ix),.value(bus_din),.suppress_gain(slot_gain));
 assign      dsp_rdy_n = ~(dsp_irq | dsp_iack);
 assign      dsp_doen  = 1; // ignored by dsp16
 
@@ -226,7 +232,10 @@ always @(posedge clk48, posedge rst) begin
             case( A[2:0] )
                 0: cpu2dsp[15: 8] <= bus_din; // data word MSB
                 1: cpu2dsp[ 7: 0] <= bus_din; // data word LSB
-                2: cpu2dsp[23:16] <= bus_din; // address
+                2: begin
+                    cpu2dsp[23:16] <= bus_din;
+                    if(slot_gain) cpu2dsp[15:0] <= 0;
+                end // address
                 default:;
             endcase // A[2:0]
         end
@@ -235,7 +244,7 @@ end
 
 always @(*) begin
     cpu_din =  rom_cs ? ( A[15] ? rom_data : dec_dout ) : (
-               ram_cs ? ram_dout : (
+               ram_cs ? (mute_read ? 8'd1 : ram_dout) : (
 `ifdef CPS2_Z80_1M
               qsnd_rd ? { dsp_rdy_n, 1'b1, bank[5] | ~cps2_z80_1m, bank[4] | ~cps2_z80_ext, bank[3:0] } : 8'hff
 `elsif CPS2_Z80_512
@@ -291,6 +300,7 @@ jtframe_kabuki #(LATCH) u_kabuki(
 );
 
 jtframe_z80_romwait u_cpu(
+    .slot_ix(slot_ix),
     .rst_n      ( rstn        ),
     .clk        ( clk48       ),
     .cen        ( cen_extra   ),

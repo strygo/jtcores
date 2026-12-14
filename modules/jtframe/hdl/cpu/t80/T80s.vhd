@@ -95,6 +95,7 @@ entity T80s is
 		OUT0    : in  std_logic := '0';  -- 0 => OUT(C),0, 1 => OUT(C),255
 		A       : out std_logic_vector(15 downto 0);
 		DI      : in std_logic_vector(7 downto 0);
+		SLOT_IX : out std_logic_vector(15 downto 0);
 		DOUT    : out std_logic_vector(7 downto 0)
 	);
 end T80s;
@@ -149,12 +150,14 @@ architecture rtl of T80s is
 	signal NoRead		: std_logic;
 	signal Write		: std_logic;
 	signal IORQ			: std_logic;
+	signal slot_regs : std_logic_vector(211 downto 0);
 	signal DI_Reg		: std_logic_vector(7 downto 0);
 	signal MCycle		: std_logic_vector(2 downto 0);
 	signal TState		: std_logic_vector(2 downto 0);
 
 begin
 
+	SLOT_IX <= slot_regs(143 downto 128);
 	u0 : T80
 	generic map(
 		Mode => Mode,
@@ -175,6 +178,7 @@ begin
 		BUSAK_n => BUSAK_n,
 		CLK_n => CLK,
 		A => A,
+		REGS => slot_regs,
 		DInst => DI,
 		DI => DI_Reg,
 		DOUT => DOUT,

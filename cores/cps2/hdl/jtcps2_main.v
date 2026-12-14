@@ -18,6 +18,7 @@
 
 module jtcps2_main(
     input              rst,
+    input [2:0] slot_cap,
     input              clk,
     input              clk_rom,
     output             cpu_cen,
@@ -361,6 +362,11 @@ always @(posedge clk) begin
                 in2_cs ? in2 : 16'hFFFF ));
 end
 
+// Only 68000 data space sees a capability. Never modify a ROM or opcode.
+wire slot_data_read=RnW && (FC==3'b001 || FC==3'b101);
+wire [15:0] slot_rom=slot_data_read && slot_cap==1 && {A,1'b0}==24'h3db65a ?
+    {8'd1,rom_dec[7:0]} : slot_data_read && slot_cap[0] && |slot_cap[2:1] && {A,1'b0}==24'ha0000e ?
+    {13'd0,slot_cap} : rom_dec;
 // Data bus input
 reg  [15:0] cpu_din;
 
@@ -371,7 +377,7 @@ always @(posedge clk) begin
     end else begin
         cpu_din <= sys_cs ? sys_data : (
                    (ram_cs | vram_cs | oram_cs ) ? ram_data : (
-                    rom_cs      ? rom_dec  : (
+                    rom_cs      ? slot_rom  : (
                     ppu2_cs     ? mmr_dout : (
                     vol_cs      ? {3'b111, volume }    : (
                     main2qs_cs  ? {8'hff, main2qs_din} :
