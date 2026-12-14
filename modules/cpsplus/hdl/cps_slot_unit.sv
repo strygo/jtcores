@@ -15,7 +15,7 @@ module cps_slot_unit #(
     output wire dynamic_mode, start, stop, held, fade,
     output wire [15:0] fade_arg, output wire [127:0] row
 );
-    wire catalog, cat_wr, wr;
+    wire catalog, cat_wr, wr, streaming;
     wire [26:0] cat_addr;
     wire [7:0] cat_data, data;
     wire [3:1] mounted, ack, rd, present;

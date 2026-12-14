@@ -35,6 +35,7 @@ cpsplus:
       - cps_slot_disk.sv
       - cps_slot_menu.sv
       - cps_slot_bindings.sv
+      - cps_slot_stream.sv
       - cps_slot_position.sv
       - cps_slot_unit.sv
       - cps_slot_writer.sv

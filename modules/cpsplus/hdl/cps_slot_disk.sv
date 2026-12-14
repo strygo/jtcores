@@ -1,5 +1,5 @@
 // Shared CPS-2 reader. A new image admission is independent of CPU reset.
-// Serial IOCTL 6 carries only the catalog and checksums. Disk 0 never enters here.
+// IOCTL 6 carries either a legacy catalog or the CPSM slot IDs. Disk 0 stays native.
 module cps_slot_disk #(
     parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
 )(
@@ -9,7 +9,7 @@ module cps_slot_disk #(
     input wire [3:1] mounted, input wire [63:0] size,
     input wire [3:1] ack, input wire wr, input wire [13:0] addr, input wire [7:0] data,
     output reg [3:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
-    output wire hold, output reg [3:1] present, output wire dynamic_mode,
+    output wire hold, output reg [3:1] present, output wire dynamic_mode, streaming,
     output reg [3:0] profile,
     output reg [255:0] ff_play, ff_loops,
     input wire [1:0] lookup, input wire [11:0] cue, output reg [127:0] entry,
@@ -31,13 +31,19 @@ module cps_slot_disk #(
     reg [31:0] board_crc, desc_crc;
     reg [26:0] board_n;
     reg [17:0] desc_n;
+    reg [3:1] mounted_d;
+    reg booted, probing, bad;
     reg board_bad, desc_bad, downloading, armed, hyper;
     reg [27:0] sizes[0:3];
     wire fresh=rom_wr && rom_addr==0;
     wire board_ok=profile!=0;
     wire [3:0] match;
+    wire [23:0] ids;
+    reg [23:0] record_ids;
+    assign streaming=|record_ids;
+    wire [3:1] arrivals=mounted & ~mounted_d;
     cps_slot_bindings bindings(.board_n(board_n),.board_sum(~board_crc),
-        .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match));
+        .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids));
     wire [31:0] next_crc=crc(board_crc,rom_data);
     wire [3:1] wanted=profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
     wire [14:0] check_base=profile==1 ? 15'd3104 :
@@ -51,18 +57,30 @@ module cps_slot_disk #(
     wire [127:0] next_row={cat_data,shift};
     wire [12:0] key_index=13'd8 + (profile<=2 ?
         {3'd0,lookup-2'd1,cue[7:0]} : {1'b0,cue});
+    wire stream_wr;
+    wire [12:0] stream_dest;
+    wire [127:0] stream_row;
+    wire [12:0] dest=stream_wr ? stream_dest : cat_addr[16:4];
+    wire [127:0] value=stream_wr ? stream_row : next_row;
     always @(posedge clk) begin
+        if(stream_wr || (catalog && cat_wr && &cat_addr[3:0])) begin
+            pool[dest]<=value;
+            // Each accepted FFEX bank overwrites the full 01xx bitmap.
+            if(dest>=264 && dest<520) begin
+                ff_play[dest[7:0]-8'd8]<=|value[31:0];
+                ff_loops[dest[7:0]-8'd8]<=|value[119:96];
+            end
+        end
+        if(armed && streaming && !booted) begin
+            if(arrivals[1]) sizes[1]<=size[27:0];
+            if(arrivals[2]) sizes[2]<=size[27:0];
+            if(arrivals[3]) sizes[3]<=size[27:0];
+        end
         if(catalog && cat_wr) begin
             shift<={cat_data,shift[119:8]};
             if(&cat_addr[1:0]) begin
                 partial[cat_addr[3:2]*32 +: 32]<=next_row[127:96];
                 partial_word<=cat_addr[16:2];
-            end
-            if(&cat_addr[3:0]) pool[cat_addr[16:4]]<=next_row;
-            // FFEX command bank 01xx. Each descriptor replaces every bit.
-            if(cat_addr>=4224 && cat_addr<8320 && &cat_addr[3:0]) begin
-                ff_play[cat_addr[11:4]-8'd8]<=|next_row[31:0];
-                ff_loops[cat_addr[11:4]-8'd8]<=|next_row[119:96];
             end
             case(cat_addr)
                 19: sizes[1]<=next_row[123:96];
@@ -71,6 +89,7 @@ module cps_slot_disk #(
                 default: ;
             endcase
         end
+        if(reset || fresh || catalog) record_ids<=0;
         if(reset) begin
             board_n<=0; board_bad<=1; board_crc<='1; hyper<=0;
             desc_n<=0; desc_bad<=1; desc_crc<='1; downloading<=0; armed<=0; profile<=0;
@@ -95,7 +114,7 @@ module cps_slot_disk #(
                 desc_crc<=crc(desc_crc,cat_data);
             end
             if(downloading && !catalog && !fresh && !board_bad && !desc_bad) begin
-                profile<=match;
+                profile<=match; record_ids<=ids;
                 armed<=|match;
             end
         end
@@ -105,25 +124,25 @@ module cps_slot_disk #(
     // The host does not tag replies, so a local timeout cannot authorize reuse.
     localparam IDLE=0, WAIT_ACK=1, RECEIVE=2, TAIL=3, CHECK=4, POISON=5;
     reg [2:0] state;
-    reg [3:1] seen, usable, candidates, mounted_d;
+    reg [3:1] seen, usable, candidates;
     reg [27:0] boot_ticks;
     reg [25:0] read_ticks;
     reg [1:0] owner;
     reg [13:0] number;
-    reg booted, probing, bad;
-    reg [1:0] pass[1:3];
+    reg [14:0] bias[1:3];
+    reg [3:0] pass[1:3];
     wire [1:0] final_probe=profile==9 ? 2'd3 : profile==10 ? 2'd2 : 2'd1;
     reg [14:0] received;
     reg [31:0] digest, expected;
     reg [55:0] collect;
     reg [2:0] tail_ticks;
-    wire [3:1] arrivals=mounted & ~mounted_d;
     wire [3:1] todo=wanted & seen & usable & ~candidates;
-    wire [1:0] probe=todo[1] ? 1 : todo[2] ? 2 : 3;
+    wire [1:0] probe=streaming && todo[owner] && pass[owner]!=0 ? owner : todo[1] ? 1 : todo[2] ? 2 : 3;
     wire [27:0] remaining=sizes[owner]-{number,14'b0};
     wire [14:0] useful=remaining>=16384 ? 15'd16384 : remaining[14:0];
     wire [14:0] rounded=(useful+15'd255) & 15'h7f00;
-    wire [14:0] check_index={1'b0,number} + (owner==1 ? 15'd0 :
+    wire [14:0] check_index=streaming ? bias[owner]+{1'b0,number} :
+                             {1'b0,number} + (owner==1 ? 15'd0 :
                              owner==2 ? (profile==2 ? 15'd6011 : 15'd11260) : 15'd18986) + check_base;
     assign lba={12'b0,number,6'b0};
     assign blocks=rounded[13:8]-1'b1;
@@ -137,6 +156,21 @@ module cps_slot_disk #(
     assign store=beat && !probing && &addr[2:0];
     assign word_addr=addr[13:3];
     assign word_data={data,collect};
+    wire [3:0] meta_page;
+    wire [14:0] new_bias;
+    wire meta_last, meta_bad;
+    wire reject=bad || received!=rounded || !usable[owner] ||
+        (probing && streaming ? meta_bad : ~digest!=expected);
+    wire [7:0] wanted_id=owner==1 ? record_ids[7:0] :
+                         owner==2 ? record_ids[15:8] : record_ids[23:16];
+    wire admit=state==CHECK && probing && streaming && meta_last && !reject && hold;
+    cps_slot_stream parser(
+        .clk(clk),.armed(armed),.begin_page(state==IDLE && hold),
+        .beat(beat && probing && streaming && hold && !catalog && !fresh && usable[owner]),
+        .commit(admit),.ordinal(pass[owner]),.profile(profile),.owner(owner),
+        .wanted(wanted_id),.size(sizes[owner]),.pool_base(check_base[14:2]),
+        .addr(addr),.data(data),.digest(digest),.page(meta_page),.last(meta_last),
+        .invalid(meta_bad),.bias(new_bias),.write(stream_wr),.dest(stream_dest),.row(stream_row));
     integer slot;
     // The page identity is stable throughout RECEIVE and TAIL. Borrow
     // exactly one cycle at the start of TAIL, before CHECK needs the CRC.
@@ -147,7 +181,7 @@ module cps_slot_disk #(
         entry<=pool[read_crc ? crc_word[14:2] : key_index];
         entry_valid<=!read_crc;
         if(!entry_valid)
-            expected<=crc_word[14:2]==partial_word[14:2] ?
+            expected<=!streaming && crc_word[14:2]==partial_word[14:2] ?
                 partial[crc_word[1:0]*32 +: 32] : entry[crc_word[1:0]*32 +: 32];
         mounted_d<=mounted;
         done<=0; failed<=0;
@@ -160,7 +194,8 @@ module cps_slot_disk #(
         end else begin
             for(slot=1;slot<=3;slot=slot+1) if(arrivals[slot]) begin
                 seen[slot]<=1;
-                usable[slot]<=wanted[slot] && !seen[slot] && size=={36'b0,sizes[slot[1:0]]};
+                usable[slot]<=wanted[slot] && !seen[slot] &&
+                    (streaming ? size>32768 && ~|size[63:28] : size=={36'b0,sizes[slot[1:0]]});
                 present[slot]<=0;
             end
             if(hold && native_ready) begin
@@ -182,7 +217,7 @@ module cps_slot_disk #(
                 IDLE: if((hold && native_ready && |todo) || accept) begin
                     probing<=!booted;
                     owner<=booted ? bank : probe;
-                    number<=booted ? page : {12'd0,pass[probe]};
+                    number<=booted ? page : {10'd0,streaming && pass[probe]!=0 ? meta_page : pass[probe]};
                     read_ticks<=0; received<=0; bad<=0; digest<='1;
                     if(booted && {page,14'd0}>=sizes[bank]) begin
                         failed<=1; present[bank]<=0;
@@ -197,11 +232,14 @@ module cps_slot_disk #(
                       else tail_ticks<=tail_ticks-1'b1;
                 CHECK: begin
                     state<=IDLE;
-                    if(bad || received!=rounded || ~digest!=expected || !usable[owner]) begin
+                    if(reject) begin
                         usable[owner]<=0; present[owner]<=0;
                         failed<=!probing;
                     end else if(probing) begin
-                        if(pass[owner]==final_probe) candidates[owner]<=1;
+                        if(streaming ? admit : pass[owner]=={2'b0,final_probe}) begin
+                            candidates[owner]<=1;
+                            bias[owner]<=new_bias;
+                        end
                         pass[owner]<=pass[owner]+1'b1;
                     end else done<=1;
                 end

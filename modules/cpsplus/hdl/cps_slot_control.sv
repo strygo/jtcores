@@ -3,7 +3,7 @@
 module cps_slot_control(
     input wire clk, reset, paused, finished,
     input wire cs, rnw, input wire [1:0] dsn, input wire [23:1] addr, input wire [7:0] data,
-    input wire [3:1] present, input wire [3:0] profile, input wire [3:0] buttons,
+    input wire streaming, input wire [3:1] present, input wire [3:0] profile, input wire [3:0] buttons,
     input wire takeover, bridge_stop, input wire [255:0] ff_play,
     output reg [15:0] cmd, output wire issue, gate, output wire [7:0] sound_data,
     input wire select_key, input wire [1:0] choice,
@@ -33,7 +33,8 @@ module cps_slot_control(
         sf=(c>0 && c<=63 && c!=56) || c==193 || (c>=210 && c<=214);
     endfunction
     wire alias_cue=profile==7 && sf(original);
-    wire song=classic ? (sf(cmd) || (profile==7 ? cmd>=215 && cmd<=217 : cmd==224)) :
+    wire song=classic ? (sf(cmd) || (profile!=7 && cmd==224) ||
+        ((profile==7 || (streaming && profile==1 && requested==2)) && cmd>=215 && cmd<=217)) :
         profile==5 ? (cmd>0 && cmd<=34 || cmd==36 || cmd==37 || cmd>=49 && cmd<=52) :
         sequel && ((cmd>0 && cmd<=58) || cmd==62 || (profile==6 && (cmd==61 || cmd==63)));
     wire voices=(cmd>=16'h400 && cmd<16'h82d) || (cmd>=16'h900 && cmd<16'hd2d);
