@@ -8,7 +8,7 @@ module cps_slot_control(
     output reg [15:0] cmd, output wire issue, gate, output wire [7:0] sound_data,
     input wire select_key, input wire [1:0] choice,
     output reg [1:0] active, output reg [1:0] target, output reg [11:0] cue,
-    input wire [127:0] entry, input wire primed,
+    input wire [127:0] entry, input wire entry_valid, primed,
     output reg [127:0] row, output reg prepare, flush, start, stop,
     output reg held, replacing, fade, output reg [15:0] fade_arg
 );
@@ -104,7 +104,7 @@ module cps_slot_control(
                     end
                 end
                 LOOK: state<=RESOLVE;
-                RESOLVE: begin
+                RESOLVE: if(entry_valid) begin
                     if(target==0 || entry[31:0]==0 || (switching && entry[119:96]==0)) begin
                         active<=target; state<=IDLE;
                         if(target==0 || entry[31:0]==0) begin stop<=1; flush<=1; replacing<=0; end

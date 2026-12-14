@@ -12,7 +12,8 @@ module cps_slot_disk #(
     output wire hold, output reg [3:1] present, output wire dynamic_mode,
     output reg [3:0] profile,
     output reg [255:0] ff_play, ff_loops,
-    input wire [1:0] lookup, input wire [11:0] cue, output wire [127:0] entry,
+    input wire [1:0] lookup, input wire [11:0] cue, output reg [127:0] entry,
+    output reg entry_valid,
     input wire request, input wire [1:0] bank, input wire [13:0] page,
     output wire accept, output reg done, failed,
     output wire store, output wire [10:0] word_addr, output wire [63:0] word_data
@@ -41,8 +42,8 @@ module cps_slot_disk #(
     wire [3:1] wanted=profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
     wire [14:0] check_base=profile==1 ? 15'd3104 :
         profile>=9 ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
-    // One lookup port and one catalog-write / disk-check port. The final
-    // checksum group can contain fewer than four complete words.
+    // One write port for the catalog and one synchronous read port shared
+    // by cue lookup and the disk CRC. Keep the short final group separately.
     reg [127:0] pool[0:8191];
     reg [119:0] shift;
     reg [127:0] partial;
@@ -50,18 +51,14 @@ module cps_slot_disk #(
     wire [127:0] next_row={cat_data,shift};
     wire [12:0] key_index=13'd8 + (profile<=2 ?
         {3'd0,lookup-2'd1,cue[7:0]} : {1'b0,cue});
-    reg [127:0] resolved, check_group;
-    wire [12:0] table_address=catalog ? cat_addr[16:4] : key_index;
-    assign entry=resolved;
     always @(posedge clk) begin
-        resolved<=pool[table_address];
         if(catalog && cat_wr) begin
             shift<={cat_data,shift[119:8]};
             if(&cat_addr[1:0]) begin
                 partial[cat_addr[3:2]*32 +: 32]<=next_row[127:96];
                 partial_word<=cat_addr[16:2];
             end
-            if(&cat_addr[3:0]) pool[table_address]<=next_row;
+            if(&cat_addr[3:0]) pool[cat_addr[16:4]]<=next_row;
             // FFEX command bank 01xx. Each descriptor replaces every bit.
             if(cat_addr>=4224 && cat_addr<8320 && &cat_addr[3:0]) begin
                 ff_play[cat_addr[11:4]-8'd8]<=|next_row[31:0];
@@ -141,10 +138,17 @@ module cps_slot_disk #(
     assign word_addr=addr[13:3];
     assign word_data={data,collect};
     integer slot;
+    // The page identity is stable throughout RECEIVE and TAIL. Borrow
+    // exactly one cycle at the start of TAIL, before CHECK needs the CRC.
+    reg [14:0] crc_word;
+    wire read_crc=state==TAIL && tail_ticks==4;
     always @(posedge clk) begin
-        check_group<=pool[check_index[14:2]];
-        expected<=check_index[14:2]==partial_word[14:2] ?
-            partial[check_index[1:0]*32 +: 32] : check_group[check_index[1:0]*32 +: 32];
+        crc_word<=check_index;
+        entry<=pool[read_crc ? crc_word[14:2] : key_index];
+        entry_valid<=!read_crc;
+        if(!entry_valid)
+            expected<=crc_word[14:2]==partial_word[14:2] ?
+                partial[crc_word[1:0]*32 +: 32] : entry[crc_word[1:0]*32 +: 32];
         mounted_d<=mounted;
         done<=0; failed<=0;
         if(reset || fresh || (catalog && !downloading)) begin

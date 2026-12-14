@@ -27,7 +27,7 @@ module cps_slot_unit #(
     wire [1:0] choice, active, target, bank;
     wire [11:0] cue;
     wire [15:0] cmd;
-    wire issue, takeover, bridge_stop;
+    wire issue, takeover, bridge_stop, entry_valid;
     reg [3:0] last_osd;
     wire [3:0] buttons=osd & ~last_osd;
     wire [255:0] ff_play, ff_loops;
