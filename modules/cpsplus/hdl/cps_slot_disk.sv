@@ -62,14 +62,23 @@ module cps_slot_disk #(
     wire [127:0] stream_row;
     wire [12:0] dest=stream_wr ? stream_dest : cat_addr[16:4];
     wire [127:0] value=stream_wr ? stream_row : next_row;
+    // The FFEX bitmap is used only after boot. Register its small write
+    // port before the 256-way decode, independent of the pool address path.
+    reg ff_wr, ff_track, ff_loop;
+    reg [7:0] ff_index;
     always @(posedge clk) begin
+        ff_wr<=0;
+        if(ff_wr) begin
+            ff_play[ff_index]<=ff_track;
+            ff_loops[ff_index]<=ff_loop;
+        end
         if(stream_wr || (catalog && cat_wr && &cat_addr[3:0])) begin
             pool[dest]<=value;
             // Each accepted FFEX bank overwrites the full 01xx bitmap.
-            if(dest>=264 && dest<520) begin
-                ff_play[dest[7:0]-8'd8]<=|value[31:0];
-                ff_loops[dest[7:0]-8'd8]<=|value[119:96];
-            end
+            ff_wr<=dest>=264 && dest<520;
+            ff_index<=dest[7:0]-8'd8;
+            ff_track<=|value[31:0];
+            ff_loop<=|value[119:96];
         end
         if(armed && streaming && !booted) begin
             if(arrivals[1]) sizes[1]<=size[27:0];
@@ -167,7 +176,7 @@ module cps_slot_disk #(
     cps_slot_stream parser(
         .clk(clk),.armed(armed),.begin_page(state==IDLE && hold),
         .beat(beat && probing && streaming && hold && !catalog && !fresh && usable[owner]),
-        .commit(admit),.ordinal(pass[owner]),.profile(profile),.owner(owner),
+        .commit(admit),.ordinal(pass[probe]),.profile(profile),.owner(owner),
         .wanted(wanted_id),.size(sizes[owner]),.pool_base(check_base[14:2]),
         .addr(addr),.data(data),.digest(digest),.page(meta_page),.last(meta_last),
         .invalid(meta_bad),.bias(new_bias),.write(stream_wr),.dest(stream_dest),.row(stream_row));
@@ -217,7 +226,7 @@ module cps_slot_disk #(
                 IDLE: if((hold && native_ready && |todo) || accept) begin
                     probing<=!booted;
                     owner<=booted ? bank : probe;
-                    number<=booted ? page : {10'd0,streaming && pass[probe]!=0 ? meta_page : pass[probe]};
+                    number<=booted ? page : {10'd0,streaming ? meta_page : pass[probe]};
                     read_ticks<=0; received<=0; bad<=0; digest<='1;
                     if(booted && {page,14'd0}>=sizes[bank]) begin
                         failed<=1; present[bank]<=0;

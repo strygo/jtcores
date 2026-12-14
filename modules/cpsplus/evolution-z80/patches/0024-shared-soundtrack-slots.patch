@@ -497,10 +497,10 @@ index 000000000..217263e26
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_disk.sv b/modules/cpsplus/hdl/cps_slot_disk.sv
 new file mode 100644
-index 000000000..02f62e84c
+index 000000000..718a8f0a4
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_disk.sv
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,263 @@
 +// Shared CPS-2 reader. A new image admission is independent of CPU reset.
 +// IOCTL 6 carries either a legacy catalog or the CPSM slot IDs. Disk 0 stays native.
 +module cps_slot_disk #(
@@ -565,14 +565,23 @@ index 000000000..02f62e84c
 +    wire [127:0] stream_row;
 +    wire [12:0] dest=stream_wr ? stream_dest : cat_addr[16:4];
 +    wire [127:0] value=stream_wr ? stream_row : next_row;
++    // The FFEX bitmap is used only after boot. Register its small write
++    // port before the 256-way decode, independent of the pool address path.
++    reg ff_wr, ff_track, ff_loop;
++    reg [7:0] ff_index;
 +    always @(posedge clk) begin
++        ff_wr<=0;
++        if(ff_wr) begin
++            ff_play[ff_index]<=ff_track;
++            ff_loops[ff_index]<=ff_loop;
++        end
 +        if(stream_wr || (catalog && cat_wr && &cat_addr[3:0])) begin
 +            pool[dest]<=value;
 +            // Each accepted FFEX bank overwrites the full 01xx bitmap.
-+            if(dest>=264 && dest<520) begin
-+                ff_play[dest[7:0]-8'd8]<=|value[31:0];
-+                ff_loops[dest[7:0]-8'd8]<=|value[119:96];
-+            end
++            ff_wr<=dest>=264 && dest<520;
++            ff_index<=dest[7:0]-8'd8;
++            ff_track<=|value[31:0];
++            ff_loop<=|value[119:96];
 +        end
 +        if(armed && streaming && !booted) begin
 +            if(arrivals[1]) sizes[1]<=size[27:0];
@@ -670,7 +679,7 @@ index 000000000..02f62e84c
 +    cps_slot_stream parser(
 +        .clk(clk),.armed(armed),.begin_page(state==IDLE && hold),
 +        .beat(beat && probing && streaming && hold && !catalog && !fresh && usable[owner]),
-+        .commit(admit),.ordinal(pass[owner]),.profile(profile),.owner(owner),
++        .commit(admit),.ordinal(pass[probe]),.profile(profile),.owner(owner),
 +        .wanted(wanted_id),.size(sizes[owner]),.pool_base(check_base[14:2]),
 +        .addr(addr),.data(data),.digest(digest),.page(meta_page),.last(meta_last),
 +        .invalid(meta_bad),.bias(new_bias),.write(stream_wr),.dest(stream_dest),.row(stream_row));
@@ -720,7 +729,7 @@ index 000000000..02f62e84c
 +                IDLE: if((hold && native_ready && |todo) || accept) begin
 +                    probing<=!booted;
 +                    owner<=booted ? bank : probe;
-+                    number<=booted ? page : {10'd0,streaming && pass[probe]!=0 ? meta_page : pass[probe]};
++                    number<=booted ? page : {10'd0,streaming ? meta_page : pass[probe]};
 +                    read_ticks<=0; received<=0; bad<=0; digest<='1;
 +                    if(booted && {page,14'd0}>=sizes[bank]) begin
 +                        failed<=1; present[bank]<=0;
@@ -940,10 +949,10 @@ index 000000000..287b6f34b
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_stream.sv b/modules/cpsplus/hdl/cps_slot_stream.sv
 new file mode 100644
-index 000000000..20e13f3a8
+index 000000000..e33700c94
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_stream.sv
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,122 @@
 +// CPS3 boot parser. Only the fixed slot directory and its page checks
 +// are read. The disk controller publishes a slot after its last good page.
 +module cps_slot_stream(
@@ -970,15 +979,27 @@ index 000000000..20e13f3a8
 +        groups<=audio_pages[14:2]+{12'd0,|audio_pages[1:0]};
 +    wire [13:0] origin={1'b0,pool_base}+used;
 +    wire [13:0] limit={1'b0,rows}+{1'b0,groups};
-+    wire [2:0] part=ordinal[2:0]-1'b1;
++    // Latch the request at issue. Keep the disk selection mux off the
++    // per-byte address decoder and the page acceptance path.
++    reg [2:0] part;
++    reg header;
++    reg [31:0] page_crc;
++    wire [2:0] requested=ordinal[2:0]-1'b1;
++    always @(posedge clk) begin
++        if(begin_page) begin
++            part<=requested;
++            header<=ordinal==0;
++        end
++        page_crc<=sums[part];
++    end
 +    wire [12:0] item={part,addr[13:4]};
 +    wire direct=item<rows;
 +    wire [12:0] slot_offset=profile<=2 ? {3'b0,owner-2'd1,8'b0} : 0;
-+    assign page=ordinal==0 ? 0 : first+{1'b0,part};
-+    assign last=ordinal==pages;
-+    assign invalid=rejected || (ordinal!=0 && ~digest!=sums[part]);
++    assign page=ordinal==0 ? 0 : first+{1'b0,requested};
++    assign last=!header && {1'b0,part}+4'd1==pages;
++    assign invalid=rejected || (!header && ~digest!=page_crc);
 +    assign bias={origin[12:0],2'b0}-{11'd0,audio};
-+    assign write=beat && ordinal!=0 && &addr[3:0] && {1'b0,item}<limit;
++    assign write=beat && !header && &addr[3:0] && {1'b0,item}<limit;
 +    assign dest=direct ? 13'd8+slot_offset+item : origin[12:0]+item-rows;
 +
 +    // Validate one 24-bit offset every four bytes. 64 is 1 modulo 9.
@@ -1022,7 +1043,7 @@ index 000000000..20e13f3a8
 +        endcase
 +        if(beat) begin
 +            shift<=row[127:8];
-+            if(ordinal==0) begin
++            if(header) begin
 +                case(addr)
 +                    7: if(row[127:64]!=64'h1000000141325043) rejected<=1;
 +                    351: begin

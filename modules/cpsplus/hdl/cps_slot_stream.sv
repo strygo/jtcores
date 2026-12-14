@@ -24,15 +24,27 @@ module cps_slot_stream(
         groups<=audio_pages[14:2]+{12'd0,|audio_pages[1:0]};
     wire [13:0] origin={1'b0,pool_base}+used;
     wire [13:0] limit={1'b0,rows}+{1'b0,groups};
-    wire [2:0] part=ordinal[2:0]-1'b1;
+    // Latch the request at issue. Keep the disk selection mux off the
+    // per-byte address decoder and the page acceptance path.
+    reg [2:0] part;
+    reg header;
+    reg [31:0] page_crc;
+    wire [2:0] requested=ordinal[2:0]-1'b1;
+    always @(posedge clk) begin
+        if(begin_page) begin
+            part<=requested;
+            header<=ordinal==0;
+        end
+        page_crc<=sums[part];
+    end
     wire [12:0] item={part,addr[13:4]};
     wire direct=item<rows;
     wire [12:0] slot_offset=profile<=2 ? {3'b0,owner-2'd1,8'b0} : 0;
-    assign page=ordinal==0 ? 0 : first+{1'b0,part};
-    assign last=ordinal==pages;
-    assign invalid=rejected || (ordinal!=0 && ~digest!=sums[part]);
+    assign page=ordinal==0 ? 0 : first+{1'b0,requested};
+    assign last=!header && {1'b0,part}+4'd1==pages;
+    assign invalid=rejected || (!header && ~digest!=page_crc);
     assign bias={origin[12:0],2'b0}-{11'd0,audio};
-    assign write=beat && ordinal!=0 && &addr[3:0] && {1'b0,item}<limit;
+    assign write=beat && !header && &addr[3:0] && {1'b0,item}<limit;
     assign dest=direct ? 13'd8+slot_offset+item : origin[12:0]+item-rows;
 
     // Validate one 24-bit offset every four bytes. 64 is 1 modulo 9.
@@ -76,7 +88,7 @@ module cps_slot_stream(
         endcase
         if(beat) begin
             shift<=row[127:8];
-            if(ordinal==0) begin
+            if(header) begin
                 case(addr)
                     7: if(row[127:64]!=64'h1000000141325043) rejected<=1;
                     351: begin
