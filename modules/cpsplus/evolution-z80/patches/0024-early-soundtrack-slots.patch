@@ -1,14 +1,15 @@
 diff --git a/cores/cps1/cfg/files.yaml b/cores/cps1/cfg/files.yaml
-index 8b65ef392..46ebd73fb 100644
+index 8b65ef392..aaeff06ef 100644
 --- a/cores/cps1/cfg/files.yaml
 +++ b/cores/cps1/cfg/files.yaml
-@@ -18,5 +18,19 @@ cpsplus:
+@@ -18,5 +18,20 @@ cpsplus:
        - cpsplus_cps1_tap.v
        - cpsplus_ddr.v
        - cpsplus_player.v
 +      - cps_early_bindings.sv
 +      - cps_early_bus.sv
 +      - cps_early_disk.sv
++      - cps_early_head.sv
 +      - cps_early_launch.sv
 +      - cps_early_menu.sv
 +      - cps_early_playback.sv
@@ -84,16 +85,17 @@ index 1a82e26da..67f6d3623 100644
      .base_indirect  ( 1'b1          ),  // pack pointer at image bytes 8-9
      .osd_en         ( cpsp_osd_en   ),
 diff --git a/cores/cps15/cfg/files.yaml b/cores/cps15/cfg/files.yaml
-index cbd47d5c6..dc611fe3c 100644
+index cbd47d5c6..455169a40 100644
 --- a/cores/cps15/cfg/files.yaml
 +++ b/cores/cps15/cfg/files.yaml
-@@ -13,5 +13,19 @@ cpsplus:
+@@ -13,5 +13,20 @@ cpsplus:
        - cpsplus_trigger.v
        - cpsplus_ddr.v
        - cpsplus_player.v
 +      - cps_early_bindings.sv
 +      - cps_early_bus.sv
 +      - cps_early_disk.sv
++      - cps_early_head.sv
 +      - cps_early_launch.sv
 +      - cps_early_menu.sv
 +      - cps_early_playback.sv
@@ -259,10 +261,10 @@ index 000000000..ea56396ff
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_disk.sv b/modules/cpsplus/hdl/cps_early_disk.sv
 new file mode 100644
-index 000000000..ed654c777
+index 000000000..2041b9835
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_disk.sv
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,196 @@
 +// Read-only stock Main slots. Slot 0 remains native. The launch checker
 +// holds ids/profile stable while armed. CPU resets do not re-arm a disk.
 +// A failed slot is unavailable until relaunch, including a second mount.
@@ -294,14 +296,19 @@ index 000000000..ed654c777
 +    reg [4:0] previous, seen, usable, checked;
 +    reg [27:0] sizes[0:4];
 +    reg [3:0] audio[0:4];
-+    reg [14:0] bias[0:4];
++    reg [3:0] first[0:4];
 +    reg [7:0] idles[0:4];
 +    reg [15:0] stop_masks[0:4], tails[0:4];
 +    // The native CPU needs suppress/stop/play on the issuing edge.
 +    // Only the decoder needs the full row, one clock later.
 +    reg [2:0] actions[0:1279];
 +    reg [127:0] directory[0:1279];
-+    reg [127:0] checks[0:8191];
++    // Retain the verified digest of each index page. Cache just one
++    // page of payload checks, tagged by both slot and index ordinal.
++    reg [31:0] marks[0:39], checks[0:4095];
++    reg [5:0] tag;
++    reg cached, refill;
++    reg [13:0] transfer;
 +    reg [27:0] boot_ticks;
 +    reg [25:0] read_ticks;
 +    reg [2:0] drain;
@@ -332,35 +339,38 @@ index 000000000..ed654c777
 +    assign tail=admitted ? tails[selected] : 0;
 +    assign accept=armed && state==IDLE && booted && request && bank>=1 && bank<=5 &&
 +                  present[target] && !arrivals[target];
-+    assign lba={12'b0,number,6'b0};
-+    wire [27:0] remaining=sizes[owner]-{number,14'b0};
++    assign lba={12'b0,transfer,6'b0};
++    wire [27:0] remaining=sizes[owner]-{transfer,14'b0};
 +    wire [14:0] useful=remaining>=16384 ? 15'd16384 : remaining[14:0];
 +    wire [14:0] rounded=(useful+15'd255)&15'h7f00;
 +    assign blocks=rounded[13:8]-1'b1;
 +    wire beat=wr && (state==RECEIVE || state==DRAIN || (state==WAIT_ACK && ack[owner]));
-+    assign store=beat && !probing && &addr[2:0] && usable[owner];
++    assign store=beat && !probing && !refill && &addr[2:0] && usable[owner];
 +    assign word_addr=addr[13:3];
 +    assign word_data={data,collect};
 +
 +    wire [3:0] meta_page;
 +    wire last, invalid, write, mismatch;
 +    wire [12:0] dest;
-+    wire [14:0] new_bias;
 +    wire [127:0] row;
 +    wire [7:0] wanted_id=ids[owner*8+:8];
 +    wire [7:0] native_idle, index=dest[7:0]-8'd8;
 +    wire [15:0] native_stops;
-+    wire [14:0] address=bias[owner]+{1'b0,number};
-+    reg [127:0] expected;
++    // A 256-row directory occupies the first 1,024 words of the index.
++    wire [14:0] address=15'd1024+{1'b0,number}-{11'd0,audio[owner]};
++    wire [5:0] key={owner,address[14:12]};
++    wire miss=!probing && (!cached || tag!=key);
++    wire [2:0] part=ordinal[2:0]-1'b1;
++    reg [31:0] expected, expected_mark;
 +    wire reject=bad || !usable[owner] || arrivals[owner] || received!=rounded ||
-+                (probing ? invalid || unsafe : expected[address[1:0]*32+:32]!=~digest);
++                (probing ? invalid || unsafe : (refill ? expected_mark : expected)!=~digest);
 +    wire commit=state==CHECK && probing && hold && last && !reject;
 +    cps_slot_stream #(.EARLY(1)) parser(.raw_rows(13'd0),
 +        .clk(clk),.armed(armed && !reset),.begin_page(state==ISSUE && probing),
 +        .beat(beat && probing && hold && usable[owner]),.commit(commit),
 +        .ordinal(ordinal),.profile(profile),.owner(2'd1),.wanted(wanted_id),
 +        .size(sizes[owner]),.pool_base(13'd1288),.addr(addr),.data(data),.digest(digest),
-+        .page(meta_page),.last(last),.invalid(invalid),.bias(new_bias),
++        .page(meta_page),.last(last),.invalid(invalid),.bias(),
 +        .write(write),.dest(dest),.row(row));
 +    cps_early_policy policy(.wanted(wanted_id),.cue(index),.row(row),
 +        .idle(native_idle),.stops(native_stops),.mismatch(mismatch));
@@ -374,11 +384,15 @@ index 000000000..ed654c777
 +            stop_masks[owner]<=native_stops;
 +            if(mismatch) unsafe<=1;
 +        end
-+        if(write && dest>=1288) checks[dest]<=row;
-+        if(state==DRAIN) expected<=checks[address[14:2]];
++        if(beat && refill && &addr[1:0]) checks[addr[13:2]]<={data,collect[55:32]};
++        if(state==DRAIN) begin
++            expected<=checks[address[11:0]];
++            expected_mark<=marks[key];
++        end
 +        previous<=mounted;
 +        done<=0; failed<=0;
 +        if(reset || !armed) begin
++            cached<=0; refill<=0;
 +            seen<=0; usable<=0; checked<=0; present<=0; previous<=0;
 +            boot_ticks<=0; booted<=0; owner<=0; rd<=0;
 +            state<=reset || state==IDLE ? IDLE : POISON;
@@ -401,6 +415,7 @@ index 000000000..ed654c777
 +                received<=received+1'b1;
 +                if(received<useful) digest<=crc(digest,data);
 +                collect<={data,collect[55:8]};
++                if(probing && ordinal==0 && addr==342) first[owner]<=data[3:0];
 +                if(probing && ordinal==0 && addr==343) audio[owner]<=data[3:0];
 +                if(probing && ordinal==0 && addr==297) tails[owner]<={data,collect[55:48]};
 +            end
@@ -413,7 +428,10 @@ index 000000000..ed654c777
 +                end
 +                ISSUE: begin
 +                    read_ticks<=0; digest<='1; received<=0; bad<=0;
-+                    if(probing) number<={10'd0,meta_page};
++                    refill<=miss;
++                    if(miss) cached<=0;
++                    transfer<=probing ? {10'd0,meta_page} :
++                        miss ? {10'd0,first[owner]}+{11'd0,address[14:12]} : number;
 +                    if(!usable[owner] || (probing && !hold) ||
 +                       (!probing && (number<{10'b0,audio[owner]} || {number,14'd0}>=sizes[owner]))) begin
 +                        state<=IDLE; failed<=!probing; present[owner]<=0;
@@ -428,8 +446,11 @@ index 000000000..ed654c777
 +                    if(reject) begin
 +                        usable[owner]<=0; present[owner]<=0; failed<=!probing;
 +                    end else if(probing) begin
-+                        if(commit) begin checked[owner]<=1; bias[owner]<=new_bias; end
++                        if(ordinal!=0) marks[{owner,part}]<=~digest;
++                        if(commit) checked[owner]<=1;
 +                        else if(hold) begin ordinal<=ordinal+1'b1; state<=ISSUE; end
++                    end else if(refill) begin
++                        cached<=1; tag<=key; state<=ISSUE;
 +                    end else done<=1;
 +                end
 +                default: begin state<=POISON; rd<=0; present<=0; booted<=1; end
@@ -439,6 +460,62 @@ index 000000000..ed654c777
 +            end
 +        end
 +    end
++endmodule
+diff --git a/modules/cpsplus/hdl/cps_early_head.sv b/modules/cpsplus/hdl/cps_early_head.sv
+new file mode 100644
+index 000000000..8fb09009e
+--- /dev/null
++++ b/modules/cpsplus/hdl/cps_early_head.sv
+@@ -0,0 +1,50 @@
++// Store the loop opening as the exact ADX bytes already accepted by the
++// main decoder. Its predictor at the first byte belongs to the opening,
++// distinct from the player's snapshot at the post-crossfade resume point.
++module cps_early_head(
++    input wire clk, reset, capture, first, take, rewind,
++    input wire [7:0] data, input wire [63:0] history,
++    input wire [15:0] c1, c2, length,
++    output wire [31:0] pair
++);
++    reg [7:0] bytes[0:53999];
++    reg [63:0] initial_history;
++    reg [15:0] written, cursor;
++    reg [7:0] sample_byte;
++    reg reload;
++    wire ready, valid;
++    wire [15:0] left, right;
++    // Overlap the synchronous read with consumption of the previous byte.
++    // No reads are consumed until the complete opening has been captured.
++    wire send=written==length && cursor<length && !reload;
++    wire [15:0] following=cursor+{15'b0,send && ready};
++    always @(posedge clk) begin
++        if(capture && written<length) bytes[written]<=data;
++        if(capture && first) initial_history<=history;
++        if(reset) written<=0;
++        else if(capture && written<length) written<=written+1'b1;
++        sample_byte<=bytes[following];
++        if(reset || rewind) cursor<=0;
++        else cursor<=following;
++        reload<=!reset && (rewind || (capture && first));
++    end
++
++    // Cover the decoder's frame collection gap with a short stereo FIFO.
++    // Only the output player's actual sample advance consumes an entry.
++    reg [31:0] fifo[0:15];
++    reg [4:0] put, get;
++    wire space=put!={~get[4],get[3:0]};
++    assign pair=fifo[get[3:0]];
++    always @(posedge clk) begin
++        if(valid && space) fifo[put[3:0]]<={right,left};
++        if(reset || rewind) begin put<=0; get<=0; end
++        else begin
++            if(valid && space) put<=put+1'b1;
++            if(take) get<=get+1'b1;
++        end
++    end
++    cpsplus_adx decode(.clk(clk),.rst(reset),.clr(rewind),.stereo(1'b1),
++        .c1(c1),.c2(c2),.din(sample_byte),.din_valid(send),.din_ready(ready),
++        .pcm_l(left),.pcm_r(right),.pcm_valid(valid),.pcm_ready(space),
++        .hist_in(initial_history),.hist_load(reload),.hist_out(),.busy(),.eof());
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_launch.sv b/modules/cpsplus/hdl/cps_early_launch.sv
 new file mode 100644
@@ -633,10 +710,10 @@ index 000000000..8d603aeec
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_player.v b/modules/cpsplus/hdl/cps_early_player.v
 new file mode 100644
-index 000000000..4281f12da
+index 000000000..1ea70b93a
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_player.v
-@@ -0,0 +1,793 @@
+@@ -0,0 +1,792 @@
 +/* CPS+ — track playback datapath (mdp_audio heritage, see ASSESSMENT §6.2
 +    and research/msu1_mister_stack.md §5).
 +
@@ -1285,25 +1362,27 @@ index 000000000..4281f12da
 +// its own clk96 stage so no long combinational chain touches the audio path,
 +// and it never touches the memory address path.
 +
-+reg  [31:0] xf_head [0:XFADE_N-1];
-+
-+
 +reg  [31:0] dpos;                 // stream sample index of the current FIFO head
-+reg         first_pass;           // head buffer not yet captured this loop pass
 +// The output mirrors the feed's wrap decisions deterministically: both count
 +// the same wraps in the same order, so no cross-pipeline handshake is needed.
 +reg  [1:0]  o_wraps_left;
 +wire        o_more_wraps = (cnt_r == 2'd0) || (o_wraps_left != 2'd0);
 +wire        xf_on   = xfen_r && loops;
 +wire [XF_AW-1:0] toff = dpos[XF_AW-1:0] - le_smp_r[XF_AW-1:0]; // tail index
-+wire [XF_AW-1:0] hoff = dpos[XF_AW-1:0] - ls_smp_r[XF_AW-1:0]; // head index
 +// no blend on the final pass of a finite-count track: those samples are the
 +// stream's own continuation into the outro, delivered raw
 +wire        in_tail = xf_on && o_more_wraps
 +                      && (dpos >= le_smp_r) && (dpos < le_hi_r);
-+wire        in_head = xf_on && first_pass
-+                      && (dpos >= ls_smp_r) && (dpos < ls_hi_r);
-+wire cap_we = cen_sample && playing_r && !osd_pause && !fempty && in_head;
++wire [31:0] opening;
++wire consume_head = cen_sample && playing_r && !osd_pause && !fempty &&
++                    !head_fresh && in_tail && !halt_p && !track_done;
++cps_early_head head(
++    .clk(clk),.reset(rst || init_go || stop || auto_stop || halt_p),
++    .capture(accept && xf_feed && !snap_taken && pos>=lstart_r),
++    .first(pos==lstart_r),.data(cur_byte),.history(adx_hist_out),
++    .c1(c1_r),.c2(c2_r),.length(xfb[15:0]),.pair(opening),
++    .take(consume_head),.rewind(consume_head && dpos==wrap_thr_r)
++);
 +
 +// stage A: register the window flag and the (small) LUT/head indices
 +reg  [XF_AW-1:0] idx_a;
@@ -1335,10 +1414,9 @@ index 000000000..4281f12da
 +    // B -----------------------------------------------------------------
 +
 +
-+    head_b    <= xf_head[idx_a];
++    head_b    <= opening;
 +    tail_b    <= tail_a;
 +    in_tail_b <= in_tail_a;
-+    if (cap_we) xf_head[hoff] <= fq;       // head[k] = decoded [loop_start+k]
 +    // C -----------------------------------------------------------------
 +    p_wo_l    <= $signed({1'b0, wo_b}) * $signed(tail_b[15:0]);
 +    p_wi_l    <= $signed({1'b0, wi_b}) * $signed(head_b[15:0]);
@@ -1381,7 +1459,6 @@ index 000000000..4281f12da
 +        if (rst || init_go) begin
 +            frd        <= {FIFO_AW+1{1'b0}};
 +            dpos       <= 32'd0;
-+            first_pass <= 1'b1;
 +            o_wraps_left <= cnt_r;   // cnt_r latched at start, stable by init_go
 +        end
 +    end else begin
@@ -1397,7 +1474,6 @@ index 000000000..4281f12da
 +                // boundaries precomputed at track load
 +                if (xf_on && dpos == wrap_thr_r && o_more_wraps) begin
 +                    dpos       <= ls_hi_r;
-+                    first_pass <= 1'b0;
 +                    if (cnt_r != 2'd0) o_wraps_left <= o_wraps_left - 2'd1;
 +                end else
 +                    dpos <= dpos + 32'd1;

@@ -29,14 +29,19 @@ module cps_early_disk #(
     reg [4:0] previous, seen, usable, checked;
     reg [27:0] sizes[0:4];
     reg [3:0] audio[0:4];
-    reg [14:0] bias[0:4];
+    reg [3:0] first[0:4];
     reg [7:0] idles[0:4];
     reg [15:0] stop_masks[0:4], tails[0:4];
     // The native CPU needs suppress/stop/play on the issuing edge.
     // Only the decoder needs the full row, one clock later.
     reg [2:0] actions[0:1279];
     reg [127:0] directory[0:1279];
-    reg [127:0] checks[0:8191];
+    // Retain the verified digest of each index page. Cache just one
+    // page of payload checks, tagged by both slot and index ordinal.
+    reg [31:0] marks[0:39], checks[0:4095];
+    reg [5:0] tag;
+    reg cached, refill;
+    reg [13:0] transfer;
     reg [27:0] boot_ticks;
     reg [25:0] read_ticks;
     reg [2:0] drain;
@@ -67,35 +72,38 @@ module cps_early_disk #(
     assign tail=admitted ? tails[selected] : 0;
     assign accept=armed && state==IDLE && booted && request && bank>=1 && bank<=5 &&
                   present[target] && !arrivals[target];
-    assign lba={12'b0,number,6'b0};
-    wire [27:0] remaining=sizes[owner]-{number,14'b0};
+    assign lba={12'b0,transfer,6'b0};
+    wire [27:0] remaining=sizes[owner]-{transfer,14'b0};
     wire [14:0] useful=remaining>=16384 ? 15'd16384 : remaining[14:0];
     wire [14:0] rounded=(useful+15'd255)&15'h7f00;
     assign blocks=rounded[13:8]-1'b1;
     wire beat=wr && (state==RECEIVE || state==DRAIN || (state==WAIT_ACK && ack[owner]));
-    assign store=beat && !probing && &addr[2:0] && usable[owner];
+    assign store=beat && !probing && !refill && &addr[2:0] && usable[owner];
     assign word_addr=addr[13:3];
     assign word_data={data,collect};
 
     wire [3:0] meta_page;
     wire last, invalid, write, mismatch;
     wire [12:0] dest;
-    wire [14:0] new_bias;
     wire [127:0] row;
     wire [7:0] wanted_id=ids[owner*8+:8];
     wire [7:0] native_idle, index=dest[7:0]-8'd8;
     wire [15:0] native_stops;
-    wire [14:0] address=bias[owner]+{1'b0,number};
-    reg [127:0] expected;
+    // A 256-row directory occupies the first 1,024 words of the index.
+    wire [14:0] address=15'd1024+{1'b0,number}-{11'd0,audio[owner]};
+    wire [5:0] key={owner,address[14:12]};
+    wire miss=!probing && (!cached || tag!=key);
+    wire [2:0] part=ordinal[2:0]-1'b1;
+    reg [31:0] expected, expected_mark;
     wire reject=bad || !usable[owner] || arrivals[owner] || received!=rounded ||
-                (probing ? invalid || unsafe : expected[address[1:0]*32+:32]!=~digest);
+                (probing ? invalid || unsafe : (refill ? expected_mark : expected)!=~digest);
     wire commit=state==CHECK && probing && hold && last && !reject;
     cps_slot_stream #(.EARLY(1)) parser(.raw_rows(13'd0),
         .clk(clk),.armed(armed && !reset),.begin_page(state==ISSUE && probing),
         .beat(beat && probing && hold && usable[owner]),.commit(commit),
         .ordinal(ordinal),.profile(profile),.owner(2'd1),.wanted(wanted_id),
         .size(sizes[owner]),.pool_base(13'd1288),.addr(addr),.data(data),.digest(digest),
-        .page(meta_page),.last(last),.invalid(invalid),.bias(new_bias),
+        .page(meta_page),.last(last),.invalid(invalid),.bias(),
         .write(write),.dest(dest),.row(row));
     cps_early_policy policy(.wanted(wanted_id),.cue(index),.row(row),
         .idle(native_idle),.stops(native_stops),.mismatch(mismatch));
@@ -109,11 +117,15 @@ module cps_early_disk #(
             stop_masks[owner]<=native_stops;
             if(mismatch) unsafe<=1;
         end
-        if(write && dest>=1288) checks[dest]<=row;
-        if(state==DRAIN) expected<=checks[address[14:2]];
+        if(beat && refill && &addr[1:0]) checks[addr[13:2]]<={data,collect[55:32]};
+        if(state==DRAIN) begin
+            expected<=checks[address[11:0]];
+            expected_mark<=marks[key];
+        end
         previous<=mounted;
         done<=0; failed<=0;
         if(reset || !armed) begin
+            cached<=0; refill<=0;
             seen<=0; usable<=0; checked<=0; present<=0; previous<=0;
             boot_ticks<=0; booted<=0; owner<=0; rd<=0;
             state<=reset || state==IDLE ? IDLE : POISON;
@@ -136,6 +148,7 @@ module cps_early_disk #(
                 received<=received+1'b1;
                 if(received<useful) digest<=crc(digest,data);
                 collect<={data,collect[55:8]};
+                if(probing && ordinal==0 && addr==342) first[owner]<=data[3:0];
                 if(probing && ordinal==0 && addr==343) audio[owner]<=data[3:0];
                 if(probing && ordinal==0 && addr==297) tails[owner]<={data,collect[55:48]};
             end
@@ -148,7 +161,10 @@ module cps_early_disk #(
                 end
                 ISSUE: begin
                     read_ticks<=0; digest<='1; received<=0; bad<=0;
-                    if(probing) number<={10'd0,meta_page};
+                    refill<=miss;
+                    if(miss) cached<=0;
+                    transfer<=probing ? {10'd0,meta_page} :
+                        miss ? {10'd0,first[owner]}+{11'd0,address[14:12]} : number;
                     if(!usable[owner] || (probing && !hold) ||
                        (!probing && (number<{10'b0,audio[owner]} || {number,14'd0}>=sizes[owner]))) begin
                         state<=IDLE; failed<=!probing; present[owner]<=0;
@@ -163,8 +179,11 @@ module cps_early_disk #(
                     if(reject) begin
                         usable[owner]<=0; present[owner]<=0; failed<=!probing;
                     end else if(probing) begin
-                        if(commit) begin checked[owner]<=1; bias[owner]<=new_bias; end
+                        if(ordinal!=0) marks[{owner,part}]<=~digest;
+                        if(commit) checked[owner]<=1;
                         else if(hold) begin ordinal<=ordinal+1'b1; state<=ISSUE; end
+                    end else if(refill) begin
+                        cached<=1; tag<=key; state<=ISSUE;
                     end else done<=1;
                 end
                 default: begin state<=POISON; rd<=0; present<=0; booted<=1; end

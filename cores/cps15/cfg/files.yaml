@@ -16,6 +16,7 @@ cpsplus:
       - cps_early_bindings.sv
       - cps_early_bus.sv
       - cps_early_disk.sv
+      - cps_early_head.sv
       - cps_early_launch.sv
       - cps_early_menu.sv
       - cps_early_playback.sv

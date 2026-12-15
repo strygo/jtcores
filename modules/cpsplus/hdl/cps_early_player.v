@@ -646,25 +646,27 @@ end
 // its own clk96 stage so no long combinational chain touches the audio path,
 // and it never touches the memory address path.
 
-reg  [31:0] xf_head [0:XFADE_N-1];
-
-
 reg  [31:0] dpos;                 // stream sample index of the current FIFO head
-reg         first_pass;           // head buffer not yet captured this loop pass
 // The output mirrors the feed's wrap decisions deterministically: both count
 // the same wraps in the same order, so no cross-pipeline handshake is needed.
 reg  [1:0]  o_wraps_left;
 wire        o_more_wraps = (cnt_r == 2'd0) || (o_wraps_left != 2'd0);
 wire        xf_on   = xfen_r && loops;
 wire [XF_AW-1:0] toff = dpos[XF_AW-1:0] - le_smp_r[XF_AW-1:0]; // tail index
-wire [XF_AW-1:0] hoff = dpos[XF_AW-1:0] - ls_smp_r[XF_AW-1:0]; // head index
 // no blend on the final pass of a finite-count track: those samples are the
 // stream's own continuation into the outro, delivered raw
 wire        in_tail = xf_on && o_more_wraps
                       && (dpos >= le_smp_r) && (dpos < le_hi_r);
-wire        in_head = xf_on && first_pass
-                      && (dpos >= ls_smp_r) && (dpos < ls_hi_r);
-wire cap_we = cen_sample && playing_r && !osd_pause && !fempty && in_head;
+wire [31:0] opening;
+wire consume_head = cen_sample && playing_r && !osd_pause && !fempty &&
+                    !head_fresh && in_tail && !halt_p && !track_done;
+cps_early_head head(
+    .clk(clk),.reset(rst || init_go || stop || auto_stop || halt_p),
+    .capture(accept && xf_feed && !snap_taken && pos>=lstart_r),
+    .first(pos==lstart_r),.data(cur_byte),.history(adx_hist_out),
+    .c1(c1_r),.c2(c2_r),.length(xfb[15:0]),.pair(opening),
+    .take(consume_head),.rewind(consume_head && dpos==wrap_thr_r)
+);
 
 // stage A: register the window flag and the (small) LUT/head indices
 reg  [XF_AW-1:0] idx_a;
@@ -696,10 +698,9 @@ always @(posedge clk) begin
     // B -----------------------------------------------------------------
 
 
-    head_b    <= xf_head[idx_a];
+    head_b    <= opening;
     tail_b    <= tail_a;
     in_tail_b <= in_tail_a;
-    if (cap_we) xf_head[hoff] <= fq;       // head[k] = decoded [loop_start+k]
     // C -----------------------------------------------------------------
     p_wo_l    <= $signed({1'b0, wo_b}) * $signed(tail_b[15:0]);
     p_wi_l    <= $signed({1'b0, wi_b}) * $signed(head_b[15:0]);
@@ -742,7 +743,6 @@ always @(posedge clk) begin
         if (rst || init_go) begin
             frd        <= {FIFO_AW+1{1'b0}};
             dpos       <= 32'd0;
-            first_pass <= 1'b1;
             o_wraps_left <= cnt_r;   // cnt_r latched at start, stable by init_go
         end
     end else begin
@@ -758,7 +758,6 @@ always @(posedge clk) begin
                 // boundaries precomputed at track load
                 if (xf_on && dpos == wrap_thr_r && o_more_wraps) begin
                     dpos       <= ls_hi_r;
-                    first_pass <= 1'b0;
                     if (cnt_r != 2'd0) o_wraps_left <= o_wraps_left - 2'd1;
                 end else
                     dpos <= dpos + 32'd1;
