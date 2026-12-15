@@ -9,7 +9,7 @@ module cps_early_disk #(
     input wire [63:0] size, input wire wr, input wire [13:0] addr, input wire [7:0] data,
     output reg [4:0] rd, output wire [31:0] lba, output wire [5:0] blocks,
     output wire hold, output reg [4:0] present,
-    input wire [2:0] choice, input wire [7:0] cue, output wire admitted,
+    input wire [2:0] choice, input wire [7:0] cue, prefetch, output wire admitted,
     input wire [7:0] replay_cue, input wire read_replay,
     output wire [2:0] action, replay_action,
     output reg [127:0] entry, output wire [7:0] idle, output wire [15:0] stops, tail,
@@ -32,9 +32,12 @@ module cps_early_disk #(
     reg [3:0] first[0:4];
     reg [7:0] idles[0:4];
     reg [15:0] stop_masks[0:4], tails[0:4];
-    // The native CPU needs suppress/stop/play on the issuing edge.
-    // Only the decoder needs the full row, one clock later.
-    reg [2:0] actions[0:1279];
+    // Register boot writes before fanning out to the five command banks.
+    // The parser drains the entire page before any slot can be admitted.
+    reg save;
+    reg [2:0] saved_owner, saved_flags;
+    reg [7:0] saved_index;
+    reg [2:0] posted[0:4], replayed[0:4];
     reg [127:0] directory[0:1279];
     // Retain the verified digest of each index page. Cache just one
     // page of payload checks, tagged by both slot and index ordinal.
@@ -55,6 +58,14 @@ module cps_early_disk #(
     genvar k;
     generate for(k=0;k<5;k=k+1) begin: slots
         assign wanted[k]=|ids[k*8+:8];
+        reg [2:0] flags[0:255];
+        always @(posedge clk) begin
+            if(save && saved_owner==k) flags[saved_index]<=saved_flags;
+            posted[k]<=flags[prefetch];
+            // Retain every slot's flags for the same cue as replay_cue.
+            // Later effects and the menu cannot overwrite this snapshot.
+            if(!read_replay) replayed[k]<=posted[k];
+        end
     end endgenerate
     wire [4:0] arrivals=mounted & ~previous;
     wire [4:0] todo=wanted & usable & ~checked;
@@ -63,8 +74,8 @@ module cps_early_disk #(
     wire [2:0] target=bank>=1 && bank<=5 ? bank-3'd1 : 0;
     assign hold=armed && !booted;
     assign admitted=armed && choice>=1 && choice<=5 && present[selected] && !arrivals[selected];
-    assign action=admitted ? actions[{selected,cue}] : 0;
-    assign replay_action=admitted ? actions[{selected,replay_cue}] : 0;
+    assign action=admitted ? posted[selected] : 0;
+    assign replay_action=admitted ? replayed[selected] : 0;
     wire [7:0] read_cue=read_replay ? replay_cue : cue;
     always @(posedge clk) entry<=directory[{selected,read_cue}];
     assign idle=admitted ? idles[selected] : 8'hff;
@@ -84,10 +95,11 @@ module cps_early_disk #(
 
     wire [3:0] meta_page;
     wire last, invalid, write, mismatch;
-    wire [12:0] dest;
     wire [127:0] row;
     wire [7:0] wanted_id=ids[owner*8+:8];
-    wire [7:0] native_idle, index=dest[7:0]-8'd8;
+    // Early directories always occupy the first 4096 bytes of index page 1.
+    // The pooled checksum offset never participates in their address.
+    wire [7:0] native_idle, index=addr[11:4];
     wire [15:0] native_stops;
     // A 256-row directory occupies the first 1,024 words of the index.
     wire [14:0] address=15'd1024+{1'b0,number}-{11'd0,audio[owner]};
@@ -104,15 +116,18 @@ module cps_early_disk #(
         .ordinal(ordinal),.profile(profile),.owner(2'd1),.wanted(wanted_id),
         .size(sizes[owner]),.pool_base(13'd1288),.addr(addr),.data(data),.digest(digest),
         .page(meta_page),.last(last),.invalid(invalid),.bias(),
-        .write(write),.dest(dest),.row(row));
+        .write(write),.dest(),.row(row));
     cps_early_policy policy(.wanted(wanted_id),.cue(index),.row(row),
         .idle(native_idle),.stops(native_stops),.mismatch(mismatch));
 
     integer slot;
     always @(posedge clk) begin
-        if(write && dest>=8 && dest<264) begin
+        save<=write && ordinal==1 && addr[13:12]==0;
+        saved_index<=index;
+        saved_owner<=owner;
+        saved_flags<={row[120],row[121],|row[31:0]};
+        if(write && ordinal==1 && addr[13:12]==0) begin
             directory[{owner,index}]<=row;
-            actions[{owner,index}]<={row[120],row[121],|row[31:0]};
             idles[owner]<=native_idle;
             stop_masks[owner]<=native_stops;
             if(mismatch) unsafe<=1;

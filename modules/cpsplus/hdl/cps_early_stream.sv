@@ -3,7 +3,7 @@
 module cps_early_stream #(
     parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
 )(
-    input wire clk, powerup, reset, armed, input wire [3:0] profile,
+    input wire clk, powerup, reset, armed, qsound, input wire [3:0] profile,
     input wire [39:0] ids, input wire [4:0] mounted, ack,
     input wire [63:0] size, input wire wr, input wire [13:0] addr, input wire [7:0] data,
     output wire [4:0] rd, output wire [31:0] lba, output wire [5:0] blocks,
@@ -15,7 +15,7 @@ module cps_early_stream #(
     output wire [15:0] rate, output wire playing, sample_vld,
     output wire signed [15:0] audio_l, audio_r
 );
-    wire qsound=profile==14;
+    wire [7:0] prefetch;
     wire admitted, issue, play, stop, fade, suppress;
     wire [15:0] lookup, level, stops, tail;
     wire [127:0] entry;

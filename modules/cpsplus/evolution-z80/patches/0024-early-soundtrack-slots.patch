@@ -200,10 +200,10 @@ index 000000000..6f9c3b953
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_bus.sv b/modules/cpsplus/hdl/cps_early_bus.sv
 new file mode 100644
-index 000000000..ea56396ff
+index 000000000..7a75bd8c8
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_bus.sv
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,60 @@
 +// Consume the selected command flags from the disk reader. A dry or
 +// rejected slot must never change a command observed by the sound CPU.
 +// The caller keeps the flags for lookup stable through issue.
@@ -214,7 +214,7 @@ index 000000000..ea56396ff
 +    input wire cs, rnw, input wire [1:0] dsn,
 +    input wire [23:1] addr, input wire [7:0] data,
 +    input wire [2:0] action,
-+    output wire [15:0] lookup, output wire [7:0] native_latch,
++    output wire [7:0] prefetch, output wire [15:0] lookup, output wire [7:0] native_latch,
 +    output wire issue, gate, play, stop, fade, output wire [15:0] level
 +);
 +    // Same 2-FF synchronizer and three stable samples as the resident tap.
@@ -248,6 +248,11 @@ index 000000000..ea56396ff
 +            endcase
 +        end
 +    end
++    // Read each slot alongside the command register. Even a QSound
++    // strobe immediately following the low byte sees the new flags.
++    wire [7:0] next_low=bus && addr[4:1]==1 ? data : cmd[7:0];
++    wire [7:0] next_latch=stable==1 && s1==s2 ? s1 : current;
++    assign prefetch=qsound ? (reset ? 8'd0 : next_low) : (reset ? 8'hff : next_latch);
 +    assign lookup=qsound ? cmd : {8'b0,current};
 +    wire direct=qsound ? cmd<256 : current<240;
 +    assign issue=admitted && (qsound ? post && !held : edge_latch);
@@ -261,10 +266,10 @@ index 000000000..ea56396ff
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_disk.sv b/modules/cpsplus/hdl/cps_early_disk.sv
 new file mode 100644
-index 000000000..2041b9835
+index 000000000..70a402f24
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_disk.sv
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,211 @@
 +// Read-only stock Main slots. Slot 0 remains native. The launch checker
 +// holds ids/profile stable while armed. CPU resets do not re-arm a disk.
 +// A failed slot is unavailable until relaunch, including a second mount.
@@ -276,7 +281,7 @@ index 000000000..2041b9835
 +    input wire [63:0] size, input wire wr, input wire [13:0] addr, input wire [7:0] data,
 +    output reg [4:0] rd, output wire [31:0] lba, output wire [5:0] blocks,
 +    output wire hold, output reg [4:0] present,
-+    input wire [2:0] choice, input wire [7:0] cue, output wire admitted,
++    input wire [2:0] choice, input wire [7:0] cue, prefetch, output wire admitted,
 +    input wire [7:0] replay_cue, input wire read_replay,
 +    output wire [2:0] action, replay_action,
 +    output reg [127:0] entry, output wire [7:0] idle, output wire [15:0] stops, tail,
@@ -299,9 +304,12 @@ index 000000000..2041b9835
 +    reg [3:0] first[0:4];
 +    reg [7:0] idles[0:4];
 +    reg [15:0] stop_masks[0:4], tails[0:4];
-+    // The native CPU needs suppress/stop/play on the issuing edge.
-+    // Only the decoder needs the full row, one clock later.
-+    reg [2:0] actions[0:1279];
++    // Register boot writes before fanning out to the five command banks.
++    // The parser drains the entire page before any slot can be admitted.
++    reg save;
++    reg [2:0] saved_owner, saved_flags;
++    reg [7:0] saved_index;
++    reg [2:0] posted[0:4], replayed[0:4];
 +    reg [127:0] directory[0:1279];
 +    // Retain the verified digest of each index page. Cache just one
 +    // page of payload checks, tagged by both slot and index ordinal.
@@ -322,6 +330,14 @@ index 000000000..2041b9835
 +    genvar k;
 +    generate for(k=0;k<5;k=k+1) begin: slots
 +        assign wanted[k]=|ids[k*8+:8];
++        reg [2:0] flags[0:255];
++        always @(posedge clk) begin
++            if(save && saved_owner==k) flags[saved_index]<=saved_flags;
++            posted[k]<=flags[prefetch];
++            // Retain every slot's flags for the same cue as replay_cue.
++            // Later effects and the menu cannot overwrite this snapshot.
++            if(!read_replay) replayed[k]<=posted[k];
++        end
 +    end endgenerate
 +    wire [4:0] arrivals=mounted & ~previous;
 +    wire [4:0] todo=wanted & usable & ~checked;
@@ -330,8 +346,8 @@ index 000000000..2041b9835
 +    wire [2:0] target=bank>=1 && bank<=5 ? bank-3'd1 : 0;
 +    assign hold=armed && !booted;
 +    assign admitted=armed && choice>=1 && choice<=5 && present[selected] && !arrivals[selected];
-+    assign action=admitted ? actions[{selected,cue}] : 0;
-+    assign replay_action=admitted ? actions[{selected,replay_cue}] : 0;
++    assign action=admitted ? posted[selected] : 0;
++    assign replay_action=admitted ? replayed[selected] : 0;
 +    wire [7:0] read_cue=read_replay ? replay_cue : cue;
 +    always @(posedge clk) entry<=directory[{selected,read_cue}];
 +    assign idle=admitted ? idles[selected] : 8'hff;
@@ -351,10 +367,11 @@ index 000000000..2041b9835
 +
 +    wire [3:0] meta_page;
 +    wire last, invalid, write, mismatch;
-+    wire [12:0] dest;
 +    wire [127:0] row;
 +    wire [7:0] wanted_id=ids[owner*8+:8];
-+    wire [7:0] native_idle, index=dest[7:0]-8'd8;
++    // Early directories always occupy the first 4096 bytes of index page 1.
++    // The pooled checksum offset never participates in their address.
++    wire [7:0] native_idle, index=addr[11:4];
 +    wire [15:0] native_stops;
 +    // A 256-row directory occupies the first 1,024 words of the index.
 +    wire [14:0] address=15'd1024+{1'b0,number}-{11'd0,audio[owner]};
@@ -371,15 +388,18 @@ index 000000000..2041b9835
 +        .ordinal(ordinal),.profile(profile),.owner(2'd1),.wanted(wanted_id),
 +        .size(sizes[owner]),.pool_base(13'd1288),.addr(addr),.data(data),.digest(digest),
 +        .page(meta_page),.last(last),.invalid(invalid),.bias(),
-+        .write(write),.dest(dest),.row(row));
++        .write(write),.dest(),.row(row));
 +    cps_early_policy policy(.wanted(wanted_id),.cue(index),.row(row),
 +        .idle(native_idle),.stops(native_stops),.mismatch(mismatch));
 +
 +    integer slot;
 +    always @(posedge clk) begin
-+        if(write && dest>=8 && dest<264) begin
++        save<=write && ordinal==1 && addr[13:12]==0;
++        saved_index<=index;
++        saved_owner<=owner;
++        saved_flags<={row[120],row[121],|row[31:0]};
++        if(write && ordinal==1 && addr[13:12]==0) begin
 +            directory[{owner,index}]<=row;
-+            actions[{owner,index}]<={row[120],row[121],|row[31:0]};
 +            idles[owner]<=native_idle;
 +            stop_masks[owner]<=native_stops;
 +            if(mismatch) unsafe<=1;
@@ -1616,7 +1636,7 @@ index 000000000..96dd182e1
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_stream.sv b/modules/cpsplus/hdl/cps_early_stream.sv
 new file mode 100644
-index 000000000..e4dbf261f
+index 000000000..3becb1549
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_stream.sv
 @@ -0,0 +1,80 @@
@@ -1625,7 +1645,7 @@ index 000000000..e4dbf261f
 +module cps_early_stream #(
 +    parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
 +)(
-+    input wire clk, powerup, reset, armed, input wire [3:0] profile,
++    input wire clk, powerup, reset, armed, qsound, input wire [3:0] profile,
 +    input wire [39:0] ids, input wire [4:0] mounted, ack,
 +    input wire [63:0] size, input wire wr, input wire [13:0] addr, input wire [7:0] data,
 +    output wire [4:0] rd, output wire [31:0] lba, output wire [5:0] blocks,
@@ -1637,7 +1657,7 @@ index 000000000..e4dbf261f
 +    output wire [15:0] rate, output wire playing, sample_vld,
 +    output wire signed [15:0] audio_l, audio_r
 +);
-+    wire qsound=profile==14;
++    wire [7:0] prefetch;
 +    wire admitted, issue, play, stop, fade, suppress;
 +    wire [15:0] lookup, level, stops, tail;
 +    wire [127:0] entry;

@@ -8,7 +8,7 @@ module cps_early_bus(
     input wire cs, rnw, input wire [1:0] dsn,
     input wire [23:1] addr, input wire [7:0] data,
     input wire [2:0] action,
-    output wire [15:0] lookup, output wire [7:0] native_latch,
+    output wire [7:0] prefetch, output wire [15:0] lookup, output wire [7:0] native_latch,
     output wire issue, gate, play, stop, fade, output wire [15:0] level
 );
     // Same 2-FF synchronizer and three stable samples as the resident tap.
@@ -42,6 +42,11 @@ module cps_early_bus(
             endcase
         end
     end
+    // Read each slot alongside the command register. Even a QSound
+    // strobe immediately following the low byte sees the new flags.
+    wire [7:0] next_low=bus && addr[4:1]==1 ? data : cmd[7:0];
+    wire [7:0] next_latch=stable==1 && s1==s2 ? s1 : current;
+    assign prefetch=qsound ? (reset ? 8'd0 : next_low) : (reset ? 8'hff : next_latch);
     assign lookup=qsound ? cmd : {8'b0,current};
     wire direct=qsound ? cmd<256 : current<240;
     assign issue=admitted && (qsound ? post && !held : edge_latch);
