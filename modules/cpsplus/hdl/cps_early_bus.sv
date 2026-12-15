@@ -1,13 +1,13 @@
-// Consume the selected directory row from the disk reader. A dry or
+// Consume the selected command flags from the disk reader. A dry or
 // rejected slot must never change a command observed by the sound CPU.
-// The caller keeps the entry for lookup stable through issue.
+// The caller keeps the flags for lookup stable through issue.
 module cps_early_bus(
     input wire clk, reset, admitted, qsound,
     input wire [7:0] latch, fade_latch, idle,
     input wire [15:0] stops,
     input wire cs, rnw, input wire [1:0] dsn,
     input wire [23:1] addr, input wire [7:0] data,
-    input wire [127:0] entry,
+    input wire [2:0] action,
     output wire [15:0] lookup, output wire [7:0] native_latch,
     output wire issue, gate, play, stop, fade, output wire [15:0] level
 );
@@ -45,11 +45,11 @@ module cps_early_bus(
     assign lookup=qsound ? cmd : {8'b0,current};
     wire direct=qsound ? cmd<256 : current<240;
     assign issue=admitted && (qsound ? post && !held : edge_latch);
-    assign play=issue && direct && |entry[31:0];
-    assign stop=issue && (direct ? entry[121] :
+    assign play=issue && direct && action[0];
+    assign stop=issue && (direct ? action[1] :
                           qsound ? cmd==16'hff00 : stops[current[3:0]]);
     assign fade=issue && qsound && (cmd==16'hff06 || cmd==16'hff07);
     assign level=qsound ? arg : {8'b0,fade1};
-    assign gate=admitted && direct && entry[120] && (!qsound || post);
+    assign gate=admitted && direct && action[2] && (!qsound || post);
     assign native_latch=gate && !qsound ? idle : latch;
 endmodule

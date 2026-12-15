@@ -10,8 +10,9 @@ module cps_early_disk #(
     output reg [4:0] rd, output wire [31:0] lba, output wire [5:0] blocks,
     output wire hold, output reg [4:0] present,
     input wire [2:0] choice, input wire [7:0] cue, output wire admitted,
-    input wire [7:0] replay_cue, output wire [127:0] replay_entry,
-    output wire [127:0] entry, output wire [7:0] idle, output wire [15:0] stops, tail,
+    input wire [7:0] replay_cue, input wire read_replay,
+    output wire [2:0] action, replay_action,
+    output reg [127:0] entry, output wire [7:0] idle, output wire [15:0] stops, tail,
     input wire request, input wire [2:0] bank, input wire [13:0] page,
     output wire accept, output reg done, failed,
     output wire store, output wire [10:0] word_addr, output wire [63:0] word_data
@@ -31,6 +32,9 @@ module cps_early_disk #(
     reg [14:0] bias[0:4];
     reg [7:0] idles[0:4];
     reg [15:0] stop_masks[0:4], tails[0:4];
+    // The native CPU needs suppress/stop/play on the issuing edge.
+    // Only the decoder needs the full row, one clock later.
+    reg [2:0] actions[0:1279];
     reg [127:0] directory[0:1279];
     reg [127:0] checks[0:8191];
     reg [27:0] boot_ticks;
@@ -54,8 +58,10 @@ module cps_early_disk #(
     wire [2:0] target=bank>=1 && bank<=5 ? bank-3'd1 : 0;
     assign hold=armed && !booted;
     assign admitted=armed && choice>=1 && choice<=5 && present[selected] && !arrivals[selected];
-    assign entry=admitted ? directory[{selected,cue}] : 0;
-    assign replay_entry=admitted ? directory[{selected,replay_cue}] : 0;
+    assign action=admitted ? actions[{selected,cue}] : 0;
+    assign replay_action=admitted ? actions[{selected,replay_cue}] : 0;
+    wire [7:0] read_cue=read_replay ? replay_cue : cue;
+    always @(posedge clk) entry<=directory[{selected,read_cue}];
     assign idle=admitted ? idles[selected] : 8'hff;
     assign stops=admitted ? stop_masks[selected] : 0;
     assign tail=admitted ? tails[selected] : 0;
@@ -98,6 +104,7 @@ module cps_early_disk #(
     always @(posedge clk) begin
         if(write && dest>=8 && dest<264) begin
             directory[{owner,index}]<=row;
+            actions[{owner,index}]<={row[120],row[121],|row[31:0]};
             idles[owner]<=native_idle;
             stop_masks[owner]<=native_stops;
             if(mismatch) unsafe<=1;

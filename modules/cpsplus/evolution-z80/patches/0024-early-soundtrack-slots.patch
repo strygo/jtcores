@@ -198,20 +198,20 @@ index 000000000..6f9c3b953
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_bus.sv b/modules/cpsplus/hdl/cps_early_bus.sv
 new file mode 100644
-index 000000000..3642288d2
+index 000000000..ea56396ff
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_bus.sv
 @@ -0,0 +1,55 @@
-+// Consume the selected directory row from the disk reader. A dry or
++// Consume the selected command flags from the disk reader. A dry or
 +// rejected slot must never change a command observed by the sound CPU.
-+// The caller keeps the entry for lookup stable through issue.
++// The caller keeps the flags for lookup stable through issue.
 +module cps_early_bus(
 +    input wire clk, reset, admitted, qsound,
 +    input wire [7:0] latch, fade_latch, idle,
 +    input wire [15:0] stops,
 +    input wire cs, rnw, input wire [1:0] dsn,
 +    input wire [23:1] addr, input wire [7:0] data,
-+    input wire [127:0] entry,
++    input wire [2:0] action,
 +    output wire [15:0] lookup, output wire [7:0] native_latch,
 +    output wire issue, gate, play, stop, fade, output wire [15:0] level
 +);
@@ -249,20 +249,20 @@ index 000000000..3642288d2
 +    assign lookup=qsound ? cmd : {8'b0,current};
 +    wire direct=qsound ? cmd<256 : current<240;
 +    assign issue=admitted && (qsound ? post && !held : edge_latch);
-+    assign play=issue && direct && |entry[31:0];
-+    assign stop=issue && (direct ? entry[121] :
++    assign play=issue && direct && action[0];
++    assign stop=issue && (direct ? action[1] :
 +                          qsound ? cmd==16'hff00 : stops[current[3:0]]);
 +    assign fade=issue && qsound && (cmd==16'hff06 || cmd==16'hff07);
 +    assign level=qsound ? arg : {8'b0,fade1};
-+    assign gate=admitted && direct && entry[120] && (!qsound || post);
++    assign gate=admitted && direct && action[2] && (!qsound || post);
 +    assign native_latch=gate && !qsound ? idle : latch;
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_disk.sv b/modules/cpsplus/hdl/cps_early_disk.sv
 new file mode 100644
-index 000000000..4f647d237
+index 000000000..ed654c777
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_disk.sv
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,177 @@
 +// Read-only stock Main slots. Slot 0 remains native. The launch checker
 +// holds ids/profile stable while armed. CPU resets do not re-arm a disk.
 +// A failed slot is unavailable until relaunch, including a second mount.
@@ -275,8 +275,9 @@ index 000000000..4f647d237
 +    output reg [4:0] rd, output wire [31:0] lba, output wire [5:0] blocks,
 +    output wire hold, output reg [4:0] present,
 +    input wire [2:0] choice, input wire [7:0] cue, output wire admitted,
-+    input wire [7:0] replay_cue, output wire [127:0] replay_entry,
-+    output wire [127:0] entry, output wire [7:0] idle, output wire [15:0] stops, tail,
++    input wire [7:0] replay_cue, input wire read_replay,
++    output wire [2:0] action, replay_action,
++    output reg [127:0] entry, output wire [7:0] idle, output wire [15:0] stops, tail,
 +    input wire request, input wire [2:0] bank, input wire [13:0] page,
 +    output wire accept, output reg done, failed,
 +    output wire store, output wire [10:0] word_addr, output wire [63:0] word_data
@@ -296,6 +297,9 @@ index 000000000..4f647d237
 +    reg [14:0] bias[0:4];
 +    reg [7:0] idles[0:4];
 +    reg [15:0] stop_masks[0:4], tails[0:4];
++    // The native CPU needs suppress/stop/play on the issuing edge.
++    // Only the decoder needs the full row, one clock later.
++    reg [2:0] actions[0:1279];
 +    reg [127:0] directory[0:1279];
 +    reg [127:0] checks[0:8191];
 +    reg [27:0] boot_ticks;
@@ -319,8 +323,10 @@ index 000000000..4f647d237
 +    wire [2:0] target=bank>=1 && bank<=5 ? bank-3'd1 : 0;
 +    assign hold=armed && !booted;
 +    assign admitted=armed && choice>=1 && choice<=5 && present[selected] && !arrivals[selected];
-+    assign entry=admitted ? directory[{selected,cue}] : 0;
-+    assign replay_entry=admitted ? directory[{selected,replay_cue}] : 0;
++    assign action=admitted ? actions[{selected,cue}] : 0;
++    assign replay_action=admitted ? actions[{selected,replay_cue}] : 0;
++    wire [7:0] read_cue=read_replay ? replay_cue : cue;
++    always @(posedge clk) entry<=directory[{selected,read_cue}];
 +    assign idle=admitted ? idles[selected] : 8'hff;
 +    assign stops=admitted ? stop_masks[selected] : 0;
 +    assign tail=admitted ? tails[selected] : 0;
@@ -363,6 +369,7 @@ index 000000000..4f647d237
 +    always @(posedge clk) begin
 +        if(write && dest>=8 && dest<264) begin
 +            directory[{owner,index}]<=row;
++            actions[{owner,index}]<={row[120],row[121],|row[31:0]};
 +            idles[owner]<=native_idle;
 +            stop_masks[owner]<=native_stops;
 +            if(mismatch) unsafe<=1;
@@ -1533,10 +1540,10 @@ index 000000000..96dd182e1
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_stream.sv b/modules/cpsplus/hdl/cps_early_stream.sv
 new file mode 100644
-index 000000000..78b8885cc
+index 000000000..e4dbf261f
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_stream.sv
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,80 @@
 +// Mounted-file path only. The board owns arm, slot identity, sample clock,
 +// native bus arbitration and mixing. Slot values 1..5 follow the launch order.
 +module cps_early_stream #(
@@ -1557,7 +1564,8 @@ index 000000000..78b8885cc
 +    wire qsound=profile==14;
 +    wire admitted, issue, play, stop, fade, suppress;
 +    wire [15:0] lookup, level, stops, tail;
-+    wire [127:0] entry, replay_entry;
++    wire [127:0] entry;
++    wire [2:0] action, replay_action;
 +    wire finished, request, accept, done, failed, store;
 +    wire [2:0] bank;
 +    wire [13:0] page;
@@ -1574,12 +1582,12 @@ index 000000000..78b8885cc
 +    wire [2:0] selected=choice!=0 ? choice : routed;
 +    wire enabled=choice!=0 && admitted && !transport_reset;
 +    wire replay=enabled && routed!=choice && available[routed] && suppressed &&
-+        !finished && !play && !stop && !fade && replay_entry[120] && |replay_entry[31:0];
++        !finished && !play && !stop && !fade && replay_action[2] && replay_action[0];
 +    wire start=(enabled && play) || replay;
 +    wire [2:0] route=start ? choice : routed;
 +    wire [7:0] cue=lookup[7:0];
 +    cps_early_disk #(.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) disk(
-+        .reset(powerup),.choice(selected),.*);
++        .reset(powerup),.choice(selected),.read_replay(!play),.*);
 +    cps_early_bus commands(.reset(transport_reset),.addr(bus_addr),.data(bus_data),
 +        .gate(suppress),.native_latch(),.*);
 +    // The latch may sit unchanged for many frames. Keep the decision made
@@ -1599,9 +1607,22 @@ index 000000000..78b8885cc
 +            routed<=0; suppressed<=0;
 +        end else if(fade) suppressed<=0;
 +    end
-+    cps_early_playback playback(.reset(transport_reset),.choice(route),
-+        .play(start),.entry(replay ? replay_entry : entry),
-+        .halt(stop || route==0 || (play && !enabled)),.*);
++    // A posted play takes priority over a menu replay. Capture its slot,
++    // tail and controls with the RAM address, before the next bus change.
++    reg [2:0] next_route;
++    reg next_start, next_halt, next_fade;
++    reg [15:0] next_tail, next_level;
++    always @(posedge clk) begin
++        next_route<=route;
++        next_start<=start && !transport_reset;
++        next_halt<=transport_reset || stop || route==0 || (play && !enabled);
++        next_tail<=tail;
++        next_fade<=fade && !transport_reset;
++        next_level<=level;
++    end
++    cps_early_playback playback(.reset(transport_reset),.choice(next_route),
++        .play(next_start),.halt(next_halt),.tail(next_tail),
++        .fade(next_fade),.level(next_level),.*);
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_unit.sv b/modules/cpsplus/hdl/cps_early_unit.sv
 new file mode 100644

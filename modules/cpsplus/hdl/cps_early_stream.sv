@@ -18,7 +18,8 @@ module cps_early_stream #(
     wire qsound=profile==14;
     wire admitted, issue, play, stop, fade, suppress;
     wire [15:0] lookup, level, stops, tail;
-    wire [127:0] entry, replay_entry;
+    wire [127:0] entry;
+    wire [2:0] action, replay_action;
     wire finished, request, accept, done, failed, store;
     wire [2:0] bank;
     wire [13:0] page;
@@ -35,12 +36,12 @@ module cps_early_stream #(
     wire [2:0] selected=choice!=0 ? choice : routed;
     wire enabled=choice!=0 && admitted && !transport_reset;
     wire replay=enabled && routed!=choice && available[routed] && suppressed &&
-        !finished && !play && !stop && !fade && replay_entry[120] && |replay_entry[31:0];
+        !finished && !play && !stop && !fade && replay_action[2] && replay_action[0];
     wire start=(enabled && play) || replay;
     wire [2:0] route=start ? choice : routed;
     wire [7:0] cue=lookup[7:0];
     cps_early_disk #(.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) disk(
-        .reset(powerup),.choice(selected),.*);
+        .reset(powerup),.choice(selected),.read_replay(!play),.*);
     cps_early_bus commands(.reset(transport_reset),.addr(bus_addr),.data(bus_data),
         .gate(suppress),.native_latch(),.*);
     // The latch may sit unchanged for many frames. Keep the decision made
@@ -60,7 +61,20 @@ module cps_early_stream #(
             routed<=0; suppressed<=0;
         end else if(fade) suppressed<=0;
     end
-    cps_early_playback playback(.reset(transport_reset),.choice(route),
-        .play(start),.entry(replay ? replay_entry : entry),
-        .halt(stop || route==0 || (play && !enabled)),.*);
+    // A posted play takes priority over a menu replay. Capture its slot,
+    // tail and controls with the RAM address, before the next bus change.
+    reg [2:0] next_route;
+    reg next_start, next_halt, next_fade;
+    reg [15:0] next_tail, next_level;
+    always @(posedge clk) begin
+        next_route<=route;
+        next_start<=start && !transport_reset;
+        next_halt<=transport_reset || stop || route==0 || (play && !enabled);
+        next_tail<=tail;
+        next_fade<=fade && !transport_reset;
+        next_level<=level;
+    end
+    cps_early_playback playback(.reset(transport_reset),.choice(next_route),
+        .play(next_start),.halt(next_halt),.tail(next_tail),
+        .fade(next_fade),.level(next_level),.*);
 endmodule
