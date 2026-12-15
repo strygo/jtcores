@@ -402,6 +402,7 @@ wire [15:0] ln_dout, ln_pxl, ln_data;
 
 `ifdef CPSPLUS
 // CPS+ arranged-audio DDR client (game <-> jtframe_mr_ddrmux)
+wire [139:0] slot_rx; wire [51:0] slot_tx;
 `ifdef CPS2_UNIFIED
 wire cpsp_game_hold, cpsp_music_reset, cpsp_music_boot, cpsp_music_indirect;
 wire [31:0] cpsp_music_extent;
@@ -512,6 +513,7 @@ u_frame(
 
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client
+    .slot_rx(slot_rx), .slot_tx(slot_tx),
 `ifdef CPS2_UNIFIED
     .cpsp_game_hold      ( cpsp_game_hold      ),
     .cpsp_music_reset    ( cpsp_music_reset    ),

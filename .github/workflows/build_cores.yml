@@ -1,5 +1,4 @@
-name: CPS2 common CPS+ core (combined candidate + 2,048-track CPS+ index)
-
+name: Early CPS+ audio on MiSTer
 on:
   workflow_dispatch:
     inputs:
@@ -7,8 +6,13 @@ on:
         description: First Quartus seed
         default: '1'
       trials:
-        description: Maximum fitter seeds
+        description: Maximum fitter attempts
         default: '2'
+      core:
+        description: Target
+        type: choice
+        options: [both, cps1, cps15]
+        default: both
 
 permissions:
   contents: read
@@ -16,52 +20,54 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ${{ fromJSON(inputs.core == 'cps1' && '["cps1"]' || inputs.core == 'cps15' && '["cps15"]' || '["cps1","cps15"]') }}
+    env:
+      CORE: ${{ matrix.core }}
+      BUNDLE: modules/cpsplus/evolution-z80
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Verify complete source provenance
         run: |
-          git submodule update --init modules/fx68k modules/jtdsp16 modules/jteeprom
-          python3 modules/cpsplus/evolution-z80/verify_export.py --root "$PWD"
-          git rev-parse HEAD
-          git submodule status modules/fx68k modules/jtdsp16 modules/jteeprom
-      - name: Verify generated synthesis source list
-        run: |
-          docker run --rm --platform linux/amd64 --network host --entrypoint /bin/bash \
-            -v "$PWD":/jtcores \
-            jotego/jtcore20@sha256:58a69912d36b33952253c6c7245bf80ada8ae000084a03e6479d46e9e913baec \
-            -c 'python3 /jtcores/modules/cpsplus/evolution-z80/check_build_sources.py --root /jtcores --work /jtcores/build-source-check'
-      - name: Compile one unified core and check timing
+          git submodule update --init modules/fx68k modules/jtdsp16 modules/jteeprom modules/jt51 modules/jt6295
+          python3 "$BUNDLE/verify_export.py" --root "$PWD"
+          git submodule status modules/fx68k modules/jtdsp16 modules/jteeprom modules/jt51 modules/jt6295
+          # jtcore links the target's hdl/*.hex into the clean build on every attempt.
+          for table in cpsplus_xf_lut.hex cps_early_weights.hex; do
+            cp "modules/cpsplus/hdl/$table" "cores/$CORE/hdl/$table"
+          done
+      - name: Compile CPS+ and check timing
         env:
           SEED: ${{ inputs.seed }}
           TRIALS: ${{ inputs.trials }}
         run: |
-          extra='-d CPS2_PRG8 -d CPS2_OBJEXT -d CPS2_QSND24 -d JTFRAME_SDRAM_XL -u JTFRAME_SDRAM_LARGE -d CPS2_GFX64 -d CPS2_SCREXT -d CPS2_NATIVE128 -d CPS2_QSND32 -d CPS2_Z80_512 -d CPS2_PRG12 -d CPS2_Z80_1M -d CPS2_UNIFIED -d CPSPLUS_EXTENT -d CPSPLUS_TRK2048 -u JTFRAME_LF_BUFFER'
+          [[ "$SEED" =~ ^[0-9]+$ && "$TRIALS" =~ ^[1-4]$ ]]
           docker run --rm --platform linux/amd64 --network host --entrypoint /bin/bash \
-            -e CORE=cps2 -e SKIP_STOCK=1 -e SEED="$SEED" -e TRIALS="$TRIALS" \
-            -e JTCORE_EXTRA="$extra" -v "$PWD":/jtcores \
+            -e CORE -e SKIP_STOCK=1 -e SEED -e TRIALS -v "$PWD":/jtcores \
             jotego/jtcore20@sha256:58a69912d36b33952253c6c7245bf80ada8ae000084a03e6479d46e9e913baec \
             /jtcores/.github/scripts/fitter_ab.sh /jtcores /jtcores/fitter_results
-      - name: Name the candidate and include provenance
+      - name: Verify target sources and tables
         if: always()
         run: |
-          src=fitter_results/cpsplus/jtcps2.rbf
-          if [ -f "$src" ]; then
-            sudo cp "$src" "fitter_results/jtcps2-cpsplus_$(date -u +%Y%m%d).rbf"
-          fi
-          if [ -d fitter_results ]; then
-            sudo cp modules/cpsplus/evolution-z80/export_manifest.json fitter_results/source_manifest.json
-          fi
-          if [ -f build-source-check/receipt.json ]; then
-            sudo mkdir -p fitter_results
-            sudo cp build-source-check/receipt.json fitter_results/build_source_receipt.json
-          fi
+          sudo mkdir -p fitter_results
+          sudo cp "$BUNDLE/export_manifest.json" fitter_results/source_manifest.json
+          dir="cores/$CORE/mister"
+          sudo cp "$dir/files.qip" "$dir/cfgstr.hex" fitter_results/
+          grep -F cps_early_unit.sv "$dir/files.qip"
+          grep -F "jt${CORE}_game.v" "$dir/files.qip"
+          for table in cpsplus_xf_lut.hex cps_early_weights.hex; do
+            cmp "modules/cpsplus/hdl/$table" "$dir/$table"
+            sha256sum "$dir/$table" | sudo tee -a fitter_results/table_hashes.txt
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cps2-cpsplus-trk2048
+          name: early-soundtrack-${{ matrix.core }}
           path: fitter_results
           retention-days: 30
           if-no-files-found: error

@@ -18,5 +18,19 @@ cpsplus:
       - cpsplus_cps1_tap.v
       - cpsplus_ddr.v
       - cpsplus_player.v
+      - cps_early_bindings.sv
+      - cps_early_bus.sv
+      - cps_early_disk.sv
+      - cps_early_launch.sv
+      - cps_early_menu.sv
+      - cps_early_playback.sv
+      - cps_early_player.v
+      - cps_early_policy.sv
+      - cps_early_stream.sv
+      - cps_early_unit.sv
+      - cps_early_weights.sv
+      - cps_slot_cache.sv
+      - cps_slot_position.sv
+      - cps_slot_stream.sv
       - cpsplus_adx.v
       - cpsplus_dbg_overlay.v

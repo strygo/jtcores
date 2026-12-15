@@ -116,6 +116,7 @@ u_game(
 
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client
+    .slot_rx(slot_rx), .slot_tx(slot_tx),
 `ifdef CPS2_UNIFIED
     .cpsp_game_hold      ( cpsp_game_hold      ),
     .cpsp_music_reset    ( cpsp_music_reset    ),
