@@ -11,8 +11,11 @@ module cps_slot_disk #(
     output reg [3:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
     output wire hold, output reg [3:1] present, output wire dynamic_mode, streaming,
     output reg [3:0] profile, output reg device_mode,
-    input wire [1:0] applied_key, input wire [15:0] query_data, output reg mapped,
-    output reg [255:0] ff_play, ff_loops,
+    output wire raw, locked, output wire [15:0] domain,
+    output wire [12:0] music_policy,
+    output wire expanded, input wire port_cs, input wire [1:0] requested, applied_key, input wire [15:0] query_data, output wire mapped,
+    input wire [15:0] cmd, output wire [2:0] cue_action,
+    output wire [255:0] ff_play, ff_loops, output wire [127:0] controls,
     input wire [1:0] lookup, input wire [11:0] cue, output reg [127:0] entry,
     output reg entry_valid,
     input wire request, input wire [1:0] bank, input wire [13:0] page,
@@ -40,48 +43,79 @@ module cps_slot_disk #(
     wire board_ok=profile!=0;
     wire [3:0] match;
     wire [23:0] ids;
+    wire [31:0] legacy_routes;
     reg [23:0] record_ids;
     assign streaming=|record_ids;
     wire [3:1] arrivals=mounted & ~mounted_d;
     cps_slot_bindings bindings(.board_n(board_n),.board_sum(~board_crc),
-        .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids));
+        .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids),.legacy_routes(legacy_routes));
     wire [31:0] next_crc=crc(board_crc,rom_data);
-    // CPSM4 binds the actual launch to a checked board layout, independently
-    // of the program revision. The two approved envelopes locate the
-    // same 256 KiB sound region after either 4 or 8 MiB of main code.
-    reg [31:0] layout_crc, sound_crc;
-    reg extended;
+    // CPSM4 uses only the sound span in the reviewed header. Capture
+    // both header lengths before the first possible sound byte.
+    reg [31:0] layout64, layout128, sound_crc;
+    reg [15:0] sound_start, sound_end;
+    wire extended;
+    assign expanded=device_mode && extended;
     reg [63:0] identity;
     reg [127:0] contract;
-    wire [26:0] sound_base=extended ? 27'h800080 : 27'h400040;
+    wire [3:0] binding, policy_id;
+    wire [31:0] approved_routes, route_sum;
+    cps_device_binding device(.layout64(layout64),.layout128(layout128),
+        .sound_sum(~sound_crc),.board_sum(~board_crc),.board_n(board_n),
+        .contract(contract),.extended(extended),.binding(binding),.policy_id(policy_id),.routes(approved_routes));
+    wire [26:0] sound_base={1'b0,sound_start,10'b0}+(extended ? 27'd128 : 27'd64);
+    wire [26:0] sound_limit={1'b0,sound_end,10'b0}+(extended ? 27'd128 : 27'd64);
     wire [31:0] next_sound=crc(rom_addr==sound_base ? 32'hffffffff : sound_crc,rom_data);
-    wire compatible=extended ?
-        board_n==27'h5842080 && (~sound_crc==32'h3668bb9f || ~sound_crc==32'h39dcefcf) :
-        board_n==27'h2c42040 && layout_crc==32'h9126fbe6 &&
-            (~sound_crc==32'hf4b0729e || ~sound_crc==32'hfb0426ce);
-    wire device_match=compatible && desc_n==24 &&
-        contract==128'h0000010000030801000301044d535043 &&
-        identity=={~board_crc,5'b0,board_n};
-    // A synchronous one-bit mirror avoids contention with the streaming
-    // lookup/CRC port. A bank is visible only after its complete admission.
-    reg playable[0:767];
-    wire [9:0] probe_index={applied_key==0 ? 2'd0 : applied_key-2'd1,query_data[7:0]};
+    wire device_match=|binding && desc_n==24 && sound_start!=0 && sound_end>sound_start &&
+        sound_limit<=board_n && identity=={~board_crc,5'b0,board_n};
+    // CPSM5: no title decoder. The launcher binds the actual board and
+    // ordered disk identities. Only contiguous slots may be declared.
+    reg [31:0] prefix_crc;
+    wire [7:0] units=contract[95:88];
+    wire [7:0] id1=contract[71:64], id2=contract[79:72], id3=contract[87:80];
+    wire raw_match=desc_n==24 && contract[39:0]==40'h054d535043 &&
+        contract[47:41]==0 && contract[63:48]!=0 && id1!=0 &&
+        (id2!=0 || id3==0) && id1!=id2 && id1!=id3 && (id2==0 || id2!=id3) &&
+        units>=1 && units<=16 && (id2==0 || (units==1 && !contract[40])) &&
+        contract[127:96]==~prefix_crc && board_n!=0 && identity=={~board_crc,5'b0,board_n};
+    assign raw=profile==15;
+    assign locked=raw && contract[40];
+    assign domain=contract[63:48];
+    wire [12:0] raw_rows=raw ? {units[4:0],8'd0} : 0;
+    wire multi=raw && units==1;
+    // Automatic drivers have no game query port. Use the same synchronous
+    // directory read to look up the staged command before its handshake.
+    wire automatic_board=profile>=9 && profile<=12;
+    wire [11:0] probe_index=raw && !multi ? query_data[11:0] : {2'b0,applied_key==0 ? 2'd0 : applied_key-2'd1,query_data[7:0]};
+    // The 68000 cannot issue a port query and a sound write together.
+    // Reuse the directory read between command staging and handshake.
+    wire [11:0] post_index={2'd0,requested-2'd1,cmd[7:0]};
+    wire [11:0] lookup_index=automatic_board ? cmd[11:0] :
+        (profile>=1 && profile<=7 && !port_cs) ? post_index : probe_index;
+    reg query_valid;
+    assign mapped=query_valid && cue_action[1];
     always @(posedge clk) begin
-        if(stream_wr && stream_dest>=8 && stream_dest<776)
-            playable[stream_dest[9:0]-10'd8]<=|stream_row[31:0];
-        mapped<=applied_key!=0 && query_data<256 && playable[probe_index];
-        if(rom_wr && rom_addr==63) layout_crc<=~next_crc;
-        if(rom_wr && rom_addr==127) extended<=~next_crc==32'h3bb90bc3;
-        if(rom_wr && rom_addr>=sound_base && rom_addr<sound_base+27'h40000)
+        query_valid<=applied_key!=0 && {1'b0,query_data}<(raw ? {4'd0,raw_rows} : 17'd256);
+        if(rom_wr) case(rom_addr)
+            0: sound_start[7:0]<=rom_data;
+            1: sound_start[15:8]<=rom_data;
+            2: sound_end[7:0]<=rom_data;
+            3: sound_end[15:8]<=rom_data;
+            63: layout64<=~next_crc;
+            127: layout128<=~next_crc;
+            default: ;
+        endcase
+        if(rom_wr && rom_addr>=sound_base && rom_addr<sound_limit)
             sound_crc<=next_sound;
         if(catalog && cat_wr) begin
+            if(cat_addr==11) prefix_crc<=crc(desc_crc,cat_data);
             if(cat_addr<16) contract<={cat_data,contract[127:8]};
             else if(cat_addr<24) identity<={cat_data,identity[63:8]};
         end
     end
-    wire [3:1] wanted=profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
-    wire [14:0] check_base=profile==1 ? 15'd3104 :
-        profile>=9 ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
+    wire [3:1] wanted=raw ? {|id3,|id2,|id1} : profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
+    wire [14:0] check_base=raw ? (multi ? 15'd3104 : {raw_rows,2'b0}+15'd32) : profile==1 ? 15'd3104 :
+        (profile==9 || profile==10) ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
     // One write port for the catalog and one synchronous read port shared
     // by cue lookup and the disk CRC. Keep the short final group separately.
     reg [127:0] pool[0:8191];
@@ -89,31 +123,21 @@ module cps_slot_disk #(
     reg [127:0] partial;
     reg [14:0] partial_word;
     wire [127:0] next_row={cat_data,shift};
-    wire [12:0] key_index=13'd8 + (profile<=2 ?
+    wire [12:0] key_index=13'd8 + (profile<=2 || multi ?
         {3'd0,lookup-2'd1,cue[7:0]} : {1'b0,cue});
     wire stream_wr;
     wire [12:0] stream_dest;
     wire [127:0] stream_row;
     wire [12:0] dest=stream_wr ? stream_dest : cat_addr[16:4];
     wire [127:0] value=stream_wr ? stream_row : next_row;
-    // The FFEX bitmap is used only after boot. Register its small write
-    // port before the 256-way decode, independent of the pool address path.
-    reg ff_wr, ff_track, ff_loop;
-    reg [7:0] ff_index;
+    wire meta_beat;
+    cps_slot_map routing(.clk(clk),.profile(profile),.header_wr(meta_beat && number==0),
+        .table_wr(stream_wr || (catalog && cat_wr && &cat_addr[3:0])),
+        .addr(addr),.data(data),.dest(dest),.value(value),.ff_play(ff_play),
+        .lookup(lookup_index),.cue_action(cue_action),
+        .ff_loops(ff_loops),.controls(controls),.route_sum(route_sum));
     always @(posedge clk) begin
-        ff_wr<=0;
-        if(ff_wr) begin
-            ff_play[ff_index]<=ff_track;
-            ff_loops[ff_index]<=ff_loop;
-        end
-        if(stream_wr || (catalog && cat_wr && &cat_addr[3:0])) begin
-            pool[dest]<=value;
-            // Each accepted FFEX bank overwrites the full 01xx bitmap.
-            ff_wr<=dest>=264 && dest<520;
-            ff_index<=dest[7:0]-8'd8;
-            ff_track<=|value[31:0];
-            ff_loop<=|value[119:96];
-        end
+        if(stream_wr || (catalog && cat_wr && &cat_addr[3:0])) pool[dest]<=value;
         if(armed && streaming && !booted) begin
             if(arrivals[1]) sizes[1]<=size[27:0];
             if(arrivals[2]) sizes[2]<=size[27:0];
@@ -158,9 +182,9 @@ module cps_slot_disk #(
             end
             if(downloading && !catalog && !rom_wr && !board_bad && !desc_bad) begin
                 device_mode<=device_match;
-                profile<=device_match ? 4'd1 : match;
-                record_ids<=device_match ? contract[87:64] : ids;
-                armed<=device_match || |match;
+                profile<=raw_match ? 15 : device_match ? binding : match;
+                record_ids<=raw_match || device_match ? contract[87:64] : ids;
+                armed<=raw_match || device_match || |match;
             end
         end
     end
@@ -204,16 +228,27 @@ module cps_slot_disk #(
     wire [3:0] meta_page;
     wire [14:0] new_bias;
     wire meta_last, meta_bad;
+    assign meta_beat=beat && probing && streaming && hold && !catalog && !fresh && usable[owner];
+    wire [31:0] expected_routes=device_mode ? approved_routes : legacy_routes;
+    wire bad_policy;
+    wire wrong_routes=automatic_board && meta_last &&
+                      (expected_routes==0 || route_sum!=expected_routes);
     wire reject=bad || received!=rounded || !usable[owner] ||
-        (probing && streaming ? meta_bad : ~digest!=expected);
+        (probing && streaming ? (meta_bad || wrong_routes || (number==0 && bad_policy)) : ~digest!=expected);
     wire [7:0] wanted_id=owner==1 ? record_ids[7:0] :
                          owner==2 ? record_ids[15:8] : record_ids[23:16];
     wire admit=state==CHECK && probing && streaming && meta_last && !reject && hold;
+    // Earlier launchers predate board revision selection.
+    wire [3:0] prior_id=profile==1 ? 4'd8 : profile==4 ? 4'd3 : profile<=7 ? profile : 4'd0;
+    cps_pack_policy policy(.clk(clk),.clear(reset || fresh || catalog),
+        .id(device_mode ? policy_id : prior_id),
+        .header_wr(meta_beat && number==0),.addr(addr),.data(data),.commit(admit),
+        .invalid(bad_policy),.cmd(cmd),.music_policy(music_policy));
     cps_slot_stream parser(
         .clk(clk),.armed(armed),.begin_page(state==IDLE && hold),
-        .beat(beat && probing && streaming && hold && !catalog && !fresh && usable[owner]),
+        .beat(meta_beat),
         .commit(admit),.ordinal(pass[probe]),.profile(profile),.owner(owner),
-        .wanted(wanted_id),.size(sizes[owner]),.pool_base(check_base[14:2]),
+        .raw_rows(raw_rows),.wanted(wanted_id),.size(sizes[owner]),.pool_base(check_base[14:2]),
         .addr(addr),.data(data),.digest(digest),.page(meta_page),.last(meta_last),
         .invalid(meta_bad),.bias(new_bias),.write(stream_wr),.dest(stream_dest),.row(stream_row));
     integer slot;

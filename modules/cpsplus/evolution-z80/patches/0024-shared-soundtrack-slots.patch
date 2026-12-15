@@ -52,10 +52,10 @@ index 293dc92cb..198d47384 100644
      .clk        ( clk48       ),
      .cen        ( cen_extra   ),
 diff --git a/cores/cps2/cfg/files.yaml b/cores/cps2/cfg/files.yaml
-index 6f8bf6023..1a123d56b 100644
+index 6f8bf6023..d8a12432c 100644
 --- a/cores/cps2/cfg/files.yaml
 +++ b/cores/cps2/cfg/files.yaml
-@@ -30,6 +30,16 @@ jtframe:
+@@ -30,6 +30,17 @@ jtframe:
  cpsplus:
    - get:
        - cpsplus_top.v
@@ -65,6 +65,7 @@ index 6f8bf6023..1a123d56b 100644
 +      - cps_slot_menu.sv
 +      - cps_slot_bindings.sv
 +      - cps_slot_audio.sv
++      - cps_slot_direct.sv
 +      - cps_slot_stream.sv
 +      - cps_slot_position.sv
 +      - cps_slot_unit.sv
@@ -212,10 +213,10 @@ index 5cd333594..f0bd4d783 100644
                      main2qs_cs  ? {8'hff, main2qs_din} :
 diff --git a/modules/cpsplus/hdl/cps_slot_audio.sv b/modules/cpsplus/hdl/cps_slot_audio.sv
 new file mode 100644
-index 000000000..6c259a18a
+index 000000000..d5406f3e3
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_audio.sv
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,109 @@
 +module cps_slot_decode(
 +    input wire bus_cycle, input wire [2:0] fc, input wire [1:0] strobes_n,
 +    input wire [23:1] address,
@@ -231,10 +232,12 @@ index 000000000..6c259a18a
 +// The real RAM still owns all FF0000 writes and DTACK. Hold a sampled
 +// answer across wait states, and advance only once per data transfer.
 +module cps_slot_audio(
++    input wire raw, locked, input wire [15:0] domain, transport, last_cue,
++    output wire play, control_write, output wire [15:0] ticket,
 +    input wire clk, reset, enabled, probe_cs, port_cs, word_cycle, rnw,
 +    input wire [4:1] port_addr, input wire [15:0] dout,
 +    input wire [3:1] present, input wire [1:0] active, requested,
-+    input wire [3:0] buttons, input wire mapped,
++    input wire [3:0] buttons, profile, input wire mapped, query_enabled,
 +    output wire override_read, output reg [15:0] reply,
 +    output wire select_key, output wire [1:0] choice
 +);
@@ -243,27 +246,38 @@ index 000000000..6c259a18a
 +    reg [15:0] held_reply, seq, query, result;
 +    reg [3:1] seen;
 +    reg [1:0] applied, wanted;
-+    wire online=phase==4;
++    wire online=phase[2];
 +    wire [3:0] mask={present,1'b1};
 +    wire pending=active!=requested;
 +    wire changed=seen!=present || applied!=active || wanted!=requested;
 +    wire write=port_cs && enabled && online && word_cycle && !taken && !rnw;
-+    wire select_write=write && port_addr==10;
++    wire select_write=write && !locked && port_addr==10;
 +    wire valid=dout<4 && mask[dout[1:0]];
 +    assign select_key=select_write && valid;
 +    assign choice=dout[1:0];
-+    wire answer=probe_cs && word_cycle && (phase==2 || phase==3);
++    assign control_write=raw && write && port_addr==15;
++    assign play=raw && write && port_addr==14;
++    // A query grants one PLAY only for this cue and this exact selection.
++    assign ticket=result==3 && !changed && !invalid ? query : 16'hffff;
++    // A direct selection is synchronous. Publish the changed snapshot
++    // once, without a separate revision for the input edge.
++    wire raw_error=select_write && !valid;
++    wire clear_error=invalid && ((select_write && valid && choice==active) || buttons[active]);
++    wire revise=raw ? raw_error || clear_error : select_write || |(buttons & mask);
++    wire answer=probe_cs && word_cycle && (phase[1]);
 +    assign override_read=enabled && rnw && (taken ? answered && (probe_cs || port_cs) :
 +                         answer || (port_cs && word_cycle && online));
 +    always @* begin
 +        reply=0;
 +        if(taken) reply=held_reply;
-+        else if(probe_cs) reply=phase==2 ? 16'h4155 : 16'h4421;
++        else if(probe_cs) reply=phase[1:0]==2 ? 16'h4155 : 16'h4421;
 +        else case(port_addr)
 +            0: reply=16'h4350;
-+            1: reply=16'h0100;
-+            2: reply=7;
-+            3: reply=16'h4801;
++            1: reply=raw ? 16'h0200 : 16'h0100;
++            2: reply=raw ? (locked ? 20 : 23) : query_enabled ? 7 : 3;
++            3: reply=raw ? domain : profile==1 ? 16'h4801 : profile==5 ? 16'h4101 :
++                     profile==6 ? 16'h4201 : profile==7 ? 16'h5501 :
++                     profile==8 ? 16'h4601 : profile==13 ? 16'h5302 : 16'h5401;
 +            4: reply=changed ? (seq | 16'd1) : seq;
 +            6: reply={12'd0,mask};
 +            7: reply={14'd0,active};
@@ -271,6 +285,8 @@ index 000000000..6c259a18a
 +            9: reply={12'd0,!(|present),invalid,pending,1'b1};
 +            12: reply=query;
 +            13: reply=result;
++            14: reply=raw ? last_cue : 0;
++            15: reply=raw ? transport : 0;
 +            default: ;
 +        endcase
 +    end
@@ -283,23 +299,25 @@ index 000000000..6c259a18a
 +            if(!taken) begin
 +                held_reply<=reply;
 +                answered<=override_read;
-+                if(probe_cs && !online) begin
-+                    if(!word_cycle) phase<=0;
-+                    else case(phase)
-+                        0: phase<=!rnw && dout==16'h4350 ? 1 : 0;
-+                        1: phase<=!rnw && dout==16'h2b3f ? 2 : 0;
-+                        2: phase<=rnw ? 3 : 0;
-+                        3: phase<=rnw ? 4 : 0;
++                if(probe_cs && (!online || profile!=1)) begin
++                    if(!word_cycle) phase[1:0]<=0;
++                    else case(phase[1:0])
++                        0: phase[1:0]<=!rnw && dout==16'h4350 ? 1 : 0;
++                        1: phase[1:0]<=!rnw && dout==16'h2b3f ? 2 : 0;
++                        2: phase[1:0]<=rnw ? 3 : 0;
++                        3: phase<={online || rnw,2'b0};
 +                        default: phase<=0;
 +                    endcase
 +                end
 +            end
 +            applied<=active; wanted<=requested; seen<=present;
-+            if(changed || select_write || |(buttons & mask)) begin
++            if(changed || revise) begin
 +                invalid<=select_write && !valid;
 +                result<=0;
 +                seq<=seq==16'hfffe ? 16'd2 : seq+16'd2;
-+            end else if(write && port_addr==11) begin
++            end else if(play || control_write) begin
++                result<=0;
++            end else if(write && query_enabled && port_addr==11) begin
 +                query<=dout;
 +                result<=pending || invalid ? 0 : 1;
 +            end else if(result==1) begin
@@ -310,71 +328,133 @@ index 000000000..6c259a18a
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_bindings.sv b/modules/cpsplus/hdl/cps_slot_bindings.sv
 new file mode 100644
-index 000000000..db90eb426
+index 000000000..cb2a3b8f4
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_bindings.sv
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,103 @@
 +module cps_slot_bindings(
 +    input wire [26:0] board_n, input wire [31:0] board_sum,
 +    input wire [17:0] desc_n, input wire [31:0] desc_sum,
-+    input wire hyper, output reg [3:0] profile, output reg [23:0] keys
++    input wire hyper, output reg [3:0] profile, output reg [23:0] keys, output reg [31:0] legacy_routes
 +);
 +    always @* begin
-+        profile=0; keys=0;
++        profile=0; keys=0; legacy_routes=0;
 +        if(hyper && desc_n==18'd124104 && desc_sum==32'h58ac1241) profile=1;
-+        if(hyper && desc_n==18'd16 && desc_sum==32'he0a97898) begin profile=1; keys=24'h030801; end
++        if(hyper && desc_n==18'd16 && desc_sum==32'he0a97898) begin profile=1; keys=24'h030801; legacy_routes=32'h00000000; end
 +        if(board_n==27'd28581952 && board_sum==32'h46869081 && desc_n==18'd48652 && desc_sum==32'h506bc70d) profile=2;
-+        if(board_n==27'd28581952 && board_sum==32'h46869081 && desc_n==18'd16 && desc_sum==32'h392a68ad) begin profile=2; keys=24'h000504; end
++        if(board_n==27'd28581952 && board_sum==32'h46869081 && desc_n==18'd16 && desc_sum==32'h392a68ad) begin profile=2; keys=24'h000504; legacy_routes=32'h00000000; end
 +        if(board_n==27'd24911936 && board_sum==32'h033ddd19 && desc_n==18'd49264 && desc_sum==32'h9385fc34) profile=3;
-+        if(board_n==27'd24911936 && board_sum==32'h033ddd19 && desc_n==18'd16 && desc_sum==32'h094b2dad) begin profile=3; keys=24'h000001; end
++        if(board_n==27'd24911936 && board_sum==32'h033ddd19 && desc_n==18'd16 && desc_sum==32'h094b2dad) begin profile=3; keys=24'h000001; legacy_routes=32'h00000000; end
 +        if(board_n==27'd24911936 && board_sum==32'hac96471f && desc_n==18'd49264 && desc_sum==32'h09c84c7d) profile=4;
-+        if(board_n==27'd24911936 && board_sum==32'hac96471f && desc_n==18'd16 && desc_sum==32'h2070382e) begin profile=4; keys=24'h000001; end
++        if(board_n==27'd24911936 && board_sum==32'hac96471f && desc_n==18'd16 && desc_sum==32'h2070382e) begin profile=4; keys=24'h000001; legacy_routes=32'h00000000; end
 +        if(board_n==27'd23339072 && board_sum==32'h16749162 && desc_n==18'd28776 && desc_sum==32'h8d5acc77) profile=5;
-+        if(board_n==27'd23339072 && board_sum==32'h16749162 && desc_n==18'd16 && desc_sum==32'heb3beef7) begin profile=5; keys=24'h000006; end
++        if(board_n==27'd23339072 && board_sum==32'h16749162 && desc_n==18'd16 && desc_sum==32'heb3beef7) begin profile=5; keys=24'h000006; legacy_routes=32'h00000000; end
 +        if(board_n==27'd23339072 && board_sum==32'hef62dabe && desc_n==18'd28776 && desc_sum==32'h8d5acc77) profile=5;
-+        if(board_n==27'd23339072 && board_sum==32'hef62dabe && desc_n==18'd16 && desc_sum==32'heb3beef7) begin profile=5; keys=24'h000006; end
++        if(board_n==27'd23339072 && board_sum==32'hef62dabe && desc_n==18'd16 && desc_sum==32'heb3beef7) begin profile=5; keys=24'h000006; legacy_routes=32'h00000000; end
 +        if(board_n==27'd23339072 && board_sum==32'ha750b1b9 && desc_n==18'd28776 && desc_sum==32'h8d5acc77) profile=5;
-+        if(board_n==27'd23339072 && board_sum==32'ha750b1b9 && desc_n==18'd16 && desc_sum==32'heb3beef7) begin profile=5; keys=24'h000006; end
++        if(board_n==27'd23339072 && board_sum==32'ha750b1b9 && desc_n==18'd16 && desc_sum==32'heb3beef7) begin profile=5; keys=24'h000006; legacy_routes=32'h00000000; end
 +        if(board_n==27'd32776256 && board_sum==32'h4ae2fb41 && desc_n==18'd28932 && desc_sum==32'hf4044f93) profile=6;
-+        if(board_n==27'd32776256 && board_sum==32'h4ae2fb41 && desc_n==18'd16 && desc_sum==32'hbe738868) begin profile=6; keys=24'h000007; end
++        if(board_n==27'd32776256 && board_sum==32'h4ae2fb41 && desc_n==18'd16 && desc_sum==32'hbe738868) begin profile=6; keys=24'h000007; legacy_routes=32'h00000000; end
 +        if(board_n==27'd32776256 && board_sum==32'h6f731285 && desc_n==18'd28932 && desc_sum==32'hf4044f93) profile=6;
-+        if(board_n==27'd32776256 && board_sum==32'h6f731285 && desc_n==18'd16 && desc_sum==32'hbe738868) begin profile=6; keys=24'h000007; end
++        if(board_n==27'd32776256 && board_sum==32'h6f731285 && desc_n==18'd16 && desc_sum==32'hbe738868) begin profile=6; keys=24'h000007; legacy_routes=32'h00000000; end
 +        if(board_n==27'd46407744 && board_sum==32'h1908c098 && desc_n==18'd36256 && desc_sum==32'h59b52feb) profile=7;
-+        if(board_n==27'd46407744 && board_sum==32'h1908c098 && desc_n==18'd16 && desc_sum==32'ha6dd4504) begin profile=7; keys=24'h000008; end
++        if(board_n==27'd46407744 && board_sum==32'h1908c098 && desc_n==18'd16 && desc_sum==32'ha6dd4504) begin profile=7; keys=24'h000008; legacy_routes=32'h00000000; end
 +        if(board_n==27'd46407744 && board_sum==32'hf4e121e2 && desc_n==18'd36256 && desc_sum==32'h59b52feb) profile=7;
-+        if(board_n==27'd46407744 && board_sum==32'hf4e121e2 && desc_n==18'd16 && desc_sum==32'ha6dd4504) begin profile=7; keys=24'h000008; end
++        if(board_n==27'd46407744 && board_sum==32'hf4e121e2 && desc_n==18'd16 && desc_sum==32'ha6dd4504) begin profile=7; keys=24'h000008; legacy_routes=32'h00000000; end
 +        if(board_n==27'd46407744 && board_sum==32'hbf49ac59 && desc_n==18'd32172 && desc_sum==32'h0b9f4af8) profile=8;
-+        if(board_n==27'd46407744 && board_sum==32'hbf49ac59 && desc_n==18'd16 && desc_sum==32'hf98fb15c) begin profile=8; keys=24'h000009; end
++        if(board_n==27'd46407744 && board_sum==32'hbf49ac59 && desc_n==18'd16 && desc_sum==32'hf98fb15c) begin profile=8; keys=24'h000009; legacy_routes=32'h00000000; end
 +        if(board_n==27'd46407744 && board_sum==32'hde632d0b && desc_n==18'd32712 && desc_sum==32'ha187d030) profile=8;
-+        if(board_n==27'd46407744 && board_sum==32'hde632d0b && desc_n==18'd16 && desc_sum==32'h7700b6bf) begin profile=8; keys=24'h00000a; end
++        if(board_n==27'd46407744 && board_sum==32'hde632d0b && desc_n==18'd16 && desc_sum==32'h7700b6bf) begin profile=8; keys=24'h00000a; legacy_routes=32'h00000000; end
 +        if(board_n==27'd46407744 && board_sum==32'hefd2d4ed && desc_n==18'd35720 && desc_sum==32'h4064eb2d) profile=8;
-+        if(board_n==27'd46407744 && board_sum==32'hefd2d4ed && desc_n==18'd16 && desc_sum==32'hbbaab621) begin profile=8; keys=24'h00000b; end
++        if(board_n==27'd46407744 && board_sum==32'hefd2d4ed && desc_n==18'd16 && desc_sum==32'hbbaab621) begin profile=8; keys=24'h00000b; legacy_routes=32'h00000000; end
 +        if(board_n==27'd109322368 && board_sum==32'h0654a4aa && desc_n==18'd77248 && desc_sum==32'he2c16737) profile=9;
-+        if(board_n==27'd109322368 && board_sum==32'h0654a4aa && desc_n==18'd16 && desc_sum==32'h679a74bb) begin profile=9; keys=24'h00000c; end
++        if(board_n==27'd109322368 && board_sum==32'h0654a4aa && desc_n==18'd16 && desc_sum==32'h679a74bb) begin profile=9; keys=24'h00000c; legacy_routes=32'h1f2817a3; end
 +        if(board_n==27'd109322368 && board_sum==32'hc0391bf0 && desc_n==18'd77552 && desc_sum==32'h9924e41f) profile=10;
-+        if(board_n==27'd109322368 && board_sum==32'hc0391bf0 && desc_n==18'd16 && desc_sum==32'h32d21224) begin profile=10; keys=24'h00000d; end
++        if(board_n==27'd109322368 && board_sum==32'hc0391bf0 && desc_n==18'd16 && desc_sum==32'h32d21224) begin profile=10; keys=24'h00000d; legacy_routes=32'hca0d4296; end
++    end
++endmodule
++module cps_device_binding(
++    input wire [31:0] layout64, layout128, sound_sum, board_sum,
++    input wire [26:0] board_n, input wire [127:0] contract,
++    output wire extended, output reg [3:0] binding, policy_id, output reg [31:0] routes
++);
++    assign extended=layout128==32'h3bb90bc3 || layout128==32'h62f9cb14 || layout128==32'h7df8519d || layout128==32'h991698b9 || layout128==32'hbbd4da9a || layout128==32'hc707cf76;
++    always @* begin
++        binding=0; policy_id=0; routes=0;
++        if(board_n==27'd46407744 && layout64==32'h9126fbe6 && sound_sum==32'hf4b0729e &&
++           contract==128'h0000010000030801000301044d535043) begin binding=4'd1; policy_id=4'd8; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'h9126fbe6 && sound_sum==32'hfb0426ce &&
++           contract==128'h0000010000030801000301044d535043) begin binding=4'd1; policy_id=4'd8; routes=32'h00000000; end
++        if(board_n==27'd28581952 && layout64==32'h329c26a6 && sound_sum==32'h5d18eb4c &&
++           contract==128'h0000010000000504000202044d535043) begin binding=4'd2; policy_id=4'd2; routes=32'h00000000; end
++        if(board_n==27'd24911936 && layout64==32'h25492382 && sound_sum==32'h0a7b94d9 &&
++           contract==128'h0000010000000001000103044d535043) begin binding=4'd3; policy_id=4'd3; routes=32'h00000000; end
++        if(board_n==27'd24911936 && layout64==32'h25492382 && sound_sum==32'h03e52ac4 &&
++           contract==128'h0000010000000001000104044d535043) begin binding=4'd4; policy_id=4'd3; routes=32'h00000000; end
++        if(board_n==27'd23339072 && layout64==32'h163a956b && sound_sum==32'he8238a67 &&
++           contract==128'h0000010000000006000105044d535043) begin binding=4'd5; policy_id=4'd5; routes=32'h00000000; end
++        if(board_n==27'd32776256 && layout64==32'h6656c189 && sound_sum==32'h13e39a17 &&
++           contract==128'h0000010000000007000106044d535043) begin binding=4'd6; policy_id=4'd6; routes=32'h00000000; end
++        if(board_n==27'd32776256 && layout64==32'h031065b8 && sound_sum==32'h13e39a17 &&
++           contract==128'h0000010000000007000106044d535043) begin binding=4'd6; policy_id=4'd6; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'h9e6eb551 && sound_sum==32'hd360f2d6 &&
++           contract==128'h0000010000000008000107044d535043) begin binding=4'd7; policy_id=4'd7; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'h9e6eb551 && sound_sum==32'h136eaefe &&
++           contract==128'h0000010000000008000107044d535043) begin binding=4'd7; policy_id=4'd7; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'ha494d3c5 && sound_sum==32'hb9e3ebb4 &&
++           contract==128'h0000010000000009000108044d535043) begin binding=4'd8; policy_id=4'd0; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'ha494d3c5 && sound_sum==32'hb47fe2a0 &&
++           contract==128'h000001000000000a000108044d535043) begin binding=4'd8; policy_id=4'd0; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'ha494d3c5 && sound_sum==32'hdc2e0e33 &&
++           contract==128'h000001000000000b000108044d535043) begin binding=4'd8; policy_id=4'd0; routes=32'h00000000; end
++        if(board_n==27'd109322368 && layout128==32'h991698b9 && sound_sum==32'h5a7a13ca && board_sum==32'h0654a4aa &&
++           contract==128'h000001000000000c010109044d535043) begin binding=4'd9; policy_id=4'd0; routes=32'h1f2817a3; end
++        if(board_n==27'd109322368 && layout128==32'h991698b9 && sound_sum==32'h5a7a13ca && board_sum==32'hc0391bf0 &&
++           contract==128'h000001000000000d01010a044d535043) begin binding=4'd10; policy_id=4'd0; routes=32'hca0d4296; end
++        if(board_n==27'd92545152 && layout128==32'h3bb90bc3 && sound_sum==32'h3668bb9f &&
++           contract==128'h0000010000030801000301044d535043) begin binding=4'd1; policy_id=4'd1; routes=32'h00000000; end
++        if(board_n==27'd92545152 && layout128==32'h3bb90bc3 && sound_sum==32'h39dcefcf &&
++           contract==128'h0000010000030801000301044d535043) begin binding=4'd1; policy_id=4'd1; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'h9e6eb551 && sound_sum==32'h51656b31 &&
++           contract==128'h0000010000000008000107044d535043) begin binding=4'd7; policy_id=4'd7; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'h9e6eb551 && sound_sum==32'h51198ca7 &&
++           contract==128'h0000010000000008000107044d535043) begin binding=4'd7; policy_id=4'd7; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'h9e6eb551 && sound_sum==32'hd903958d &&
++           contract==128'h0000010000000008000107044d535043) begin binding=4'd7; policy_id=4'd11; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'h9e6eb551 && sound_sum==32'hd97f721b &&
++           contract==128'h0000010000000008000107044d535043) begin binding=4'd7; policy_id=4'd11; routes=32'h00000000; end
++        if(board_n==27'd46407744 && layout64==32'ha494d3c5 && sound_sum==32'hbdd27afa &&
++           contract==128'h000001000000002100010d044d535043) begin binding=4'd13; policy_id=4'd0; routes=32'h00000000; end
++        if(board_n==27'd92807296 && layout128==32'h62f9cb14 && sound_sum==32'h2aa398b6 &&
++           contract==128'h000001000000000e01010b044d535043) begin binding=4'd11; policy_id=4'd0; routes=32'hb22d5c43; end
++        if(board_n==27'd92545152 && layout128==32'hc707cf76 && sound_sum==32'h070aa349 &&
++           contract==128'h000001000000000e01010b044d535043) begin binding=4'd11; policy_id=4'd0; routes=32'hb22d5c43; end
++        if(board_n==27'd92807296 && layout128==32'hbbd4da9a && sound_sum==32'hdab89a4a &&
++           contract==128'h000001000000000e01010b044d535043) begin binding=4'd11; policy_id=4'd0; routes=32'hb22d5c43; end
++        if(board_n==27'd97525888 && layout128==32'h7df8519d && sound_sum==32'hcb239534 &&
++           contract==128'h000001000000000f01010c044d535043) begin binding=4'd12; policy_id=4'd0; routes=32'h5e257d1e; end
 +    end
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_cache.sv b/modules/cpsplus/hdl/cps_slot_cache.sv
 new file mode 100644
-index 000000000..67dc0d919
+index 000000000..efc8b1a3f
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_cache.sv
 @@ -0,0 +1,115 @@
 +// Each lane owns three 16 KiB pages. Fill only inactive ways. Publish the
 +// tag after CRC, and discard a canceled fill even when its ACK arrives late.
-+module cps_slot_cache(
++module cps_slot_cache #(parameter integer BANK_BITS=2)(
 +    input wire clk, reset, flush, prepare, commit,
-+    input wire [1:0] target, input wire [127:0] row,
++    input wire [BANK_BITS-1:0] target, input wire [15:0] xfade_bytes, input wire [127:0] row,
 +    output wire primed,
 +    input wire mem_rd, input wire [28:0] mem_addr,
 +    output reg mem_ack, output reg [63:0] mem_data,
-+    output reg request, output reg [1:0] bank, output reg [13:0] page,
++    output reg request, output reg [BANK_BITS-1:0] bank, output reg [13:0] page,
 +    input wire accept, done, failed, store,
 +    input wire [10:0] word_addr, input wire [63:0] word_data
 +);
 +    reg [63:0] memory[0:12287];
-+    reg [1:0] source[0:1];
++    reg [BANK_BITS-1:0] source[0:1];
 +    reg [13:0] tag[0:5], next_page[0:1], last[0:1], wrap[0:1];
 +    reg [5:0] valid;
 +    reg [1:0] running, loops, finished;
@@ -398,9 +478,9 @@ index 000000000..67dc0d919
 +    wire hit=valid[head] && tag[head]==wanted;
 +    wire advance=valid[next_way] && tag[next_way]==wanted;
 +    wire [2:0] slot=hit ? head : next_way;
-+    // ADX crossfades consume 225 extra stereo frames and resume past
++    // ADX crossfades consume the declared tail and resume past
 +    // the cached head. The last pass of a finite loop includes the outro.
-+    wire [31:0] extra=row[124] ? 32'd8100 : 0;
++    wire [31:0] extra=row[124] ? {16'b0,xfade_bytes} : 0;
 +    wire [31:0] end_file=row[31:0]+{8'd0,row[55:32]}-1;
 +    wire [31:0] endpoint=|row[119:96] ? row[31:0]+{8'd0,row[119:96]}+extra-1 : end_file;
 +    wire [31:0] restart=row[31:0]+{8'd0,row[87:64]}+extra;
@@ -478,23 +558,24 @@ index 000000000..67dc0d919
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_control.sv b/modules/cpsplus/hdl/cps_slot_control.sv
 new file mode 100644
-index 000000000..d4a4ed359
+index 000000000..bfebe3654
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_control.sv
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,155 @@
 +// Observe normal sound traffic. Only game-owned companion commands may
 +// suppress the physical handshake. OSD selection never posts a command.
 +module cps_slot_control(
 +    input wire clk, reset, paused, finished,
 +    input wire cs, rnw, input wire [1:0] dsn, input wire [23:1] addr, input wire [7:0] data,
-+    input wire streaming, input wire [3:1] present, input wire [3:0] profile, input wire [3:0] buttons,
-+    input wire takeover, bridge_stop, input wire [255:0] ff_play,
++    input wire [12:0] music_policy,
++    input wire streaming, expanded, input wire [3:1] present, input wire [3:0] profile, input wire [3:0] buttons,
++    input wire takeover, bridge_stop, input wire [255:0] ff_play, input wire [2:0] cue_action, input wire [127:0] controls,
 +    output reg [15:0] cmd, output wire issue, gate, output wire [7:0] sound_data,
 +    input wire select_key, input wire [1:0] choice,
 +    output reg [1:0] active, requested, output reg [1:0] target, output reg [11:0] cue,
 +    input wire [127:0] entry, input wire entry_valid, primed,
 +    output reg [127:0] row, output reg prepare, flush, start, stop,
-+    output reg held, replacing, fade, output reg [15:0] fade_arg
++    output reg route, held, replacing, fade, output reg [15:0] fade_arg
 +);
 +    localparam IDLE=0, LOOK=1, RESOLVE=2, FILL=3;
 +    reg [1:0] state, playing_key;
@@ -503,40 +584,66 @@ index 000000000..d4a4ed359
 +    reg last_wr, switching, fading;
 +    wire [3:0] mask={present,1'b1};
 +    wire ff=profile==8;
-+    wire companion=profile>=9;
++    wire strider=profile==13;
++    wire replay=ff || strider;
++    wire companion=profile>=9 && profile<=12;
 +    wire [3:0] pressed=profile>=8 ? 0 : buttons & mask;
 +    wire [1:0] selected=select_key ? choice :
 +        pressed[0] ? 0 : pressed[1] ? 1 : pressed[2] ? 2 : 3;
-+    wire bus=cs && !rnw && !dsn[0] && addr[23:5]==19'h30c00;
-+    wire hs=bus && dsn[1] && addr[4:1]==15 && data==0;
++    // The Strider game owns native suppression. It commits its separate
++    // record at 619c37, leaving the normal QSound handshake untouched.
++    wire bus=cs && !rnw && !dsn[0] && addr[23:5]==(strider ? 19'h30ce1 : 19'h30c00);
++    wire hs=bus && dsn[1] && addr[4:1]==(strider ? 11 : 15) && data==0;
 +    assign issue=hs && !last_wr;
-+    wire sequel=profile==2 || profile==6;
-+    wire classic=profile==1 || profile==3 || profile==4 || profile==7;
-+    wire [15:0] original=cmd-16'd511;
-+    function automatic sf(input [15:0] c);
-+        sf=(c>0 && c<=63 && c!=56) || c==193 || (c>=210 && c<=214);
-+    endfunction
-+    wire alias_cue=profile==7 && sf(original);
-+    wire song=classic ? (sf(cmd) || (profile!=7 && cmd==224) ||
-+        ((profile==7 || (streaming && profile==1 && requested==2)) && cmd>=215 && cmd<=217)) :
-+        profile==5 ? (cmd>0 && cmd<=34 || cmd==36 || cmd==37 || cmd>=49 && cmd<=52) :
-+        sequel && ((cmd>0 && cmd<=58) || cmd==62 || (profile==6 && (cmd==61 || cmd==63)));
-+    wire voices=(cmd>=16'h400 && cmd<16'h82d) || (cmd>=16'h900 && cmd<16'hd2d);
-+    wire theme=cmd==59 || (profile==10 && cmd>=60 && cmd<=75);
++    wire fighter=profile>=1 && profile<=7;
++    wire old_native, old_optional, old_fallback, old_alias;
++    wire [7:0] old_canonical;
++    wire packed_rules=music_policy[12] && streaming && fighter && |present;
++    wire native_song=packed_rules ? music_policy[11] : old_native;
++    wire optional_song=packed_rules ? music_policy[10] : old_optional;
++    wire fallback=packed_rules ? music_policy[9] : old_fallback;
++    wire alias_cue=packed_rules ? music_policy[8] : old_alias;
++    wire [7:0] canonical=packed_rules ? music_policy[7:0] : old_canonical;
++    wire [3:0] driver_verb;
++    cps_slot_routes driver(.profile(profile),.code(cmd),.recording(8'd0),.expanded(expanded),
++        .native_song(old_native),.optional_song(old_optional),.fallback(old_fallback),
++        .alias_hit(old_alias),.canonical(old_canonical),.verb(driver_verb),.allowed(),.stop_ok());
++    // A missing extension cannot displace a running song. A native song
++    // with no recording releases it so the physical driver can take over.
++    wire extension=optional_song && requested!=0 && mask[requested];
++    wire release_row=extension && cue_action[2];
++    wire song=native_song || (!release_row && (fallback || (extension && cue_action[1])));
 +    wire custom=cmd[15:8]==1;
-+    wire automatic_play=companion && present[1] && (theme || voices);
-+    wire play=issue && (song || alias_cue || automatic_play ||
++    // Older resident catalogs carry actions but no CP2A control map.
++    wire use_map=fighter || (companion && streaming);
++    wire [15:0] rows=(profile==9 || profile==10) ? 16'd3584 : 16'd256;
++    wire [2:0] event_action=companion && present[1] && cmd<rows ? cue_action : 3'd0;
++    reg [15:0] verb;
++    integer n;
++    always @* begin
++        verb={12'd0,driver_verb};
++        if(companion && streaming && present[1] && cmd>=16'hff00)
++            for(n=0;n<4;n=n+1)
++                if(cmd==controls[n*32+:16]) verb=controls[n*32+16+:16];
++    end
++    wire automatic_play=event_action[1];
++    wire play=issue && ((strider && route && (active[0] || takeover) &&
++                       present[1] && ff_play[cmd[7:0]]) || song || alias_cue || automatic_play ||
 +                       (ff && custom && (active[0] || takeover) && ff_play[cmd[7:0]]));
-+    wire halt=issue && (cmd==16'hff00 || (cmd==16'hff05 && profile!=5) ||
++    wire halt=issue && ((strider && ((takeover && !route) || cmd==16'hf0 || cmd==16'hf1 ||
++                       cmd==23 || cmd==32 || cmd==34 || cmd==35)) || release_row || event_action[2] || verb==2 ||
++                       (!use_map && (cmd==16'hff00 || cmd==16'hff05)) ||
 +                       (ff && takeover && !custom));
-+    wire pause_now=issue && cmd==16'hff0e;
-+    wire fade_now=issue && ((profile<=7 && cmd==16'hff07) || (sequel && cmd==16'hff06));
++    wire pause_now=issue && (use_map ? verb==15 : cmd==(strider ? 16'hf2 : 16'hff0e));
++    wire resume_now=issue && (use_map ? verb==7 : cmd==(strider ? 16'hf3 : 16'hff0f));
++    wire fade_now=issue && (use_map ? verb==4 : (strider && cmd==16'hfc) ||
++                          (profile>=11 && (cmd==16'hff07 || cmd==16'hff06)));
 +    // During a confirmed FFEX native-to-CD replay the board receives its
 +    // own FF05 in the existing post slot. The observer still sees the cue.
 +    assign sound_data=bridge_stop && bus && addr[4:1]==0 && data==1 ? 8'hff :
 +                      bridge_stop && bus && addr[4:1]==1 ? 8'h05 : data;
 +    reg pass_post;
-+    assign gate=!reset && hs && (automatic_play || (ff && present[1] && custom &&
++    assign gate=!reset && hs && (event_action[0] || (ff && present[1] && custom &&
 +                !(last_wr ? pass_post : takeover)));
 +    wire lost=replacing && !mask[playing_key];
 +
@@ -545,11 +652,14 @@ index 000000000..d4a4ed359
 +        if(issue) pass_post<=takeover;
 +        prepare<=0; flush<=0; start<=0; stop<=0; fade<=0;
 +        if(reset) begin
-+            state<=IDLE; active<=0; requested<=0; target<=0; playing_key<=0;
++            route<=0; state<=IDLE; active<=0; requested<=0; target<=0; playing_key<=0;
 +            cue<=0; cmd<=0; argument<=0; held<=0; replacing<=0; row<=0;
 +            fading<=0; switching<=0; last_wr<=0;
 +        end else begin
-+            if(bus && !last_wr) case(addr[4:1])
++            if(bus && !last_wr && strider) begin
++                if(addr[4:1]==0) cmd<={8'd0,data};
++                if(addr[4:1]==12) route<=data[2];
++            end else if(bus && !last_wr) case(addr[4:1])
 +                0: cmd[15:8]<=data;
 +                1: cmd[7:0]<=data;
 +                3: argument[15:8]<=data;
@@ -558,23 +668,25 @@ index 000000000..d4a4ed359
 +            endcase
 +            if(!mask[active]) active<=0;
 +            if(companion) begin requested<={1'b0,present[1]}; active<={1'b0,present[1]}; end
-+            if(ff && select_key) active<=choice;
++            if(replay && select_key) active<=choice;
 +            if(!mask[requested]) requested<=mask[active] ? active : 0;
 +            if((select_key || |pressed) && mask[selected]) requested<=selected;
 +            if(pause_now) held<=1;
-+            if(issue && cmd==16'hff0f) held<=0;
++            if(resume_now) held<=0;
 +            if(fade_now) begin
-+                fade<=replacing; fade_arg<=argument; fading<=1;
++                fade<=replacing; fade_arg<=strider ? 16'd0 : argument; fading<=1;
 +            end
-+            if(play || halt || lost || finished || (ff && select_key && choice==0)) begin
++            if(play || halt || lost || finished || (replay && select_key && choice==0)) begin
 +                state<=IDLE; stop<=1; flush<=1; replacing<=0;
 +                cue<=0; fading<=0;
-+                if(play || halt) held<=0;
++                if(play || halt || lost) held<=0;
 +                if(play) begin
-+                    cue<=alias_cue ? original[11:0] : cmd[11:0];
++                    cue<=alias_cue ? {4'd0,canonical} : cmd[11:0];
 +                    target<=profile>=8 ? 1 : mask[requested] ? requested : 0;
-+                    if(ff && takeover) begin active<=1; requested<=1; end
-+                    switching<=0; state<=LOOK;
++                    if(replay && takeover) begin active<=1; requested<=1; end
++                    // A Classic alias selects native playback. Retain the cue
++                    // for a future switch without re-starting the recording.
++                    switching<=0; state<=alias_cue ? IDLE : LOOK;
 +                end
 +                if(lost) begin requested<=0; active<=0; end
 +            end else if(state!=IDLE && (target!=requested || !mask[target] || fade_now)) begin
@@ -605,12 +717,77 @@ index 000000000..d4a4ed359
 +        end
 +    end
 +endmodule
+diff --git a/modules/cpsplus/hdl/cps_slot_direct.sv b/modules/cpsplus/hdl/cps_slot_direct.sv
+new file mode 100644
+index 000000000..591d4d27c
+--- /dev/null
++++ b/modules/cpsplus/hdl/cps_slot_direct.sv
+@@ -0,0 +1,59 @@
++// CPS+ v2 is a transport. No QSound bus, game RAM or driver identity.
++module cps_slot_direct(
++    input wire clk, reset, locked, select_key, play, control_write,
++    input wire [15:0] dout, ticket, input wire [1:0] choice,
++    input wire [3:1] present, input wire [3:0] buttons,
++    input wire [127:0] entry, input wire entry_valid, primed, finished,
++    output reg [1:0] active, output reg [11:0] cue,
++    output reg [127:0] row, output reg prepare, flush, start, stop, held,
++    output reg [15:0] last_cue, output wire [15:0] transport
++);
++    localparam IDLE=0, LOOK=1, RESOLVE=2, FILL=3, LIVE=4;
++    reg [2:0] state;
++    reg rejected, fault;
++    wire [3:0] available={present,1'b1};
++    wire [3:0] pressed=buttons & available;
++    wire [1:0] selected=locked ? {1'b0,present[1]} : select_key ? choice :
++        pressed[0] ? 0 : pressed[1] ? 1 : pressed[2] ? 2 :
++        pressed[3] ? 3 : available[active] ? active : 0;
++    wire lost=!available[active];
++    wire cancel=selected!=active || (control_write && dout==1);
++    assign transport={11'd0,fault,rejected,held,state==LIVE,state!=IDLE && state!=LIVE};
++
++    always @(posedge clk) begin
++        prepare<=0; start<=0; stop<=0; flush<=0;
++        if(reset) begin
++            state<=IDLE; active<=0; held<=0; rejected<=0; fault<=0;
++            cue<=0; last_cue<=16'hffff; row<=0;
++        end else begin
++            active<=selected;
++            if(cancel) begin
++                stop<=1; flush<=1; state<=IDLE; held<=0;
++                fault<=lost; rejected<=play; last_cue<=16'hffff;
++            end else if(play) begin
++                rejected<=ticket!=dout || dout>=4096 || active==0;
++                if(ticket==dout && dout<4096 && active!=0) begin
++                    cue<=dout[11:0]; last_cue<=dout; state<=LOOK;
++                    stop<=1; flush<=1; fault<=0;
++                end
++            end else begin
++                if(control_write) begin
++                    rejected<=dout!=2 && dout!=3;
++                    if(dout==2 && state!=IDLE) held<=1;
++                    if(dout==3) held<=0;
++                end
++                case(state)
++                    LOOK: state<=RESOLVE;
++                    RESOLVE: if(entry_valid) begin
++                        if(entry[31:0]==0) begin
++                            state<=IDLE; fault<=1; held<=0;
++                        end else begin row<=entry; prepare<=1; state<=FILL; end
++                    end
++                    FILL: if(!prepare && primed) begin start<=1; state<=LIVE; end
++                    LIVE: if(finished && !start) begin state<=IDLE; held<=0; end
++                    default: ;
++                endcase
++            end
++        end
++    end
++endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_disk.sv b/modules/cpsplus/hdl/cps_slot_disk.sv
 new file mode 100644
-index 000000000..b9836a167
+index 000000000..1c49be30e
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_disk.sv
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,334 @@
 +// Shared CPS-2 reader. A new image admission is independent of CPU reset.
 +// IOCTL 6 carries either a legacy catalog or the CPSM slot IDs. Disk 0 stays native.
 +module cps_slot_disk #(
@@ -624,8 +801,11 @@ index 000000000..b9836a167
 +    output reg [3:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
 +    output wire hold, output reg [3:1] present, output wire dynamic_mode, streaming,
 +    output reg [3:0] profile, output reg device_mode,
-+    input wire [1:0] applied_key, input wire [15:0] query_data, output reg mapped,
-+    output reg [255:0] ff_play, ff_loops,
++    output wire raw, locked, output wire [15:0] domain,
++    output wire [12:0] music_policy,
++    output wire expanded, input wire port_cs, input wire [1:0] requested, applied_key, input wire [15:0] query_data, output wire mapped,
++    input wire [15:0] cmd, output wire [2:0] cue_action,
++    output wire [255:0] ff_play, ff_loops, output wire [127:0] controls,
 +    input wire [1:0] lookup, input wire [11:0] cue, output reg [127:0] entry,
 +    output reg entry_valid,
 +    input wire request, input wire [1:0] bank, input wire [13:0] page,
@@ -653,48 +833,79 @@ index 000000000..b9836a167
 +    wire board_ok=profile!=0;
 +    wire [3:0] match;
 +    wire [23:0] ids;
++    wire [31:0] legacy_routes;
 +    reg [23:0] record_ids;
 +    assign streaming=|record_ids;
 +    wire [3:1] arrivals=mounted & ~mounted_d;
 +    cps_slot_bindings bindings(.board_n(board_n),.board_sum(~board_crc),
-+        .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids));
++        .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids),.legacy_routes(legacy_routes));
 +    wire [31:0] next_crc=crc(board_crc,rom_data);
-+    // CPSM4 binds the actual launch to a checked board layout, independently
-+    // of the program revision. The two approved envelopes locate the
-+    // same 256 KiB sound region after either 4 or 8 MiB of main code.
-+    reg [31:0] layout_crc, sound_crc;
-+    reg extended;
++    // CPSM4 uses only the sound span in the reviewed header. Capture
++    // both header lengths before the first possible sound byte.
++    reg [31:0] layout64, layout128, sound_crc;
++    reg [15:0] sound_start, sound_end;
++    wire extended;
++    assign expanded=device_mode && extended;
 +    reg [63:0] identity;
 +    reg [127:0] contract;
-+    wire [26:0] sound_base=extended ? 27'h800080 : 27'h400040;
++    wire [3:0] binding, policy_id;
++    wire [31:0] approved_routes, route_sum;
++    cps_device_binding device(.layout64(layout64),.layout128(layout128),
++        .sound_sum(~sound_crc),.board_sum(~board_crc),.board_n(board_n),
++        .contract(contract),.extended(extended),.binding(binding),.policy_id(policy_id),.routes(approved_routes));
++    wire [26:0] sound_base={1'b0,sound_start,10'b0}+(extended ? 27'd128 : 27'd64);
++    wire [26:0] sound_limit={1'b0,sound_end,10'b0}+(extended ? 27'd128 : 27'd64);
 +    wire [31:0] next_sound=crc(rom_addr==sound_base ? 32'hffffffff : sound_crc,rom_data);
-+    wire compatible=extended ?
-+        board_n==27'h5842080 && (~sound_crc==32'h3668bb9f || ~sound_crc==32'h39dcefcf) :
-+        board_n==27'h2c42040 && layout_crc==32'h9126fbe6 &&
-+            (~sound_crc==32'hf4b0729e || ~sound_crc==32'hfb0426ce);
-+    wire device_match=compatible && desc_n==24 &&
-+        contract==128'h0000010000030801000301044d535043 &&
-+        identity=={~board_crc,5'b0,board_n};
-+    // A synchronous one-bit mirror avoids contention with the streaming
-+    // lookup/CRC port. A bank is visible only after its complete admission.
-+    reg playable[0:767];
-+    wire [9:0] probe_index={applied_key==0 ? 2'd0 : applied_key-2'd1,query_data[7:0]};
++    wire device_match=|binding && desc_n==24 && sound_start!=0 && sound_end>sound_start &&
++        sound_limit<=board_n && identity=={~board_crc,5'b0,board_n};
++    // CPSM5: no title decoder. The launcher binds the actual board and
++    // ordered disk identities. Only contiguous slots may be declared.
++    reg [31:0] prefix_crc;
++    wire [7:0] units=contract[95:88];
++    wire [7:0] id1=contract[71:64], id2=contract[79:72], id3=contract[87:80];
++    wire raw_match=desc_n==24 && contract[39:0]==40'h054d535043 &&
++        contract[47:41]==0 && contract[63:48]!=0 && id1!=0 &&
++        (id2!=0 || id3==0) && id1!=id2 && id1!=id3 && (id2==0 || id2!=id3) &&
++        units>=1 && units<=16 && (id2==0 || (units==1 && !contract[40])) &&
++        contract[127:96]==~prefix_crc && board_n!=0 && identity=={~board_crc,5'b0,board_n};
++    assign raw=profile==15;
++    assign locked=raw && contract[40];
++    assign domain=contract[63:48];
++    wire [12:0] raw_rows=raw ? {units[4:0],8'd0} : 0;
++    wire multi=raw && units==1;
++    // Automatic drivers have no game query port. Use the same synchronous
++    // directory read to look up the staged command before its handshake.
++    wire automatic_board=profile>=9 && profile<=12;
++    wire [11:0] probe_index=raw && !multi ? query_data[11:0] : {2'b0,applied_key==0 ? 2'd0 : applied_key-2'd1,query_data[7:0]};
++    // The 68000 cannot issue a port query and a sound write together.
++    // Reuse the directory read between command staging and handshake.
++    wire [11:0] post_index={2'd0,requested-2'd1,cmd[7:0]};
++    wire [11:0] lookup_index=automatic_board ? cmd[11:0] :
++        (profile>=1 && profile<=7 && !port_cs) ? post_index : probe_index;
++    reg query_valid;
++    assign mapped=query_valid && cue_action[1];
 +    always @(posedge clk) begin
-+        if(stream_wr && stream_dest>=8 && stream_dest<776)
-+            playable[stream_dest[9:0]-10'd8]<=|stream_row[31:0];
-+        mapped<=applied_key!=0 && query_data<256 && playable[probe_index];
-+        if(rom_wr && rom_addr==63) layout_crc<=~next_crc;
-+        if(rom_wr && rom_addr==127) extended<=~next_crc==32'h3bb90bc3;
-+        if(rom_wr && rom_addr>=sound_base && rom_addr<sound_base+27'h40000)
++        query_valid<=applied_key!=0 && {1'b0,query_data}<(raw ? {4'd0,raw_rows} : 17'd256);
++        if(rom_wr) case(rom_addr)
++            0: sound_start[7:0]<=rom_data;
++            1: sound_start[15:8]<=rom_data;
++            2: sound_end[7:0]<=rom_data;
++            3: sound_end[15:8]<=rom_data;
++            63: layout64<=~next_crc;
++            127: layout128<=~next_crc;
++            default: ;
++        endcase
++        if(rom_wr && rom_addr>=sound_base && rom_addr<sound_limit)
 +            sound_crc<=next_sound;
 +        if(catalog && cat_wr) begin
++            if(cat_addr==11) prefix_crc<=crc(desc_crc,cat_data);
 +            if(cat_addr<16) contract<={cat_data,contract[127:8]};
 +            else if(cat_addr<24) identity<={cat_data,identity[63:8]};
 +        end
 +    end
-+    wire [3:1] wanted=profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
-+    wire [14:0] check_base=profile==1 ? 15'd3104 :
-+        profile>=9 ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
++    wire [3:1] wanted=raw ? {|id3,|id2,|id1} : profile==1 ? 3'b111 : profile==2 ? 3'b011 : 3'b001;
++    wire [14:0] check_base=raw ? (multi ? 15'd3104 : {raw_rows,2'b0}+15'd32) : profile==1 ? 15'd3104 :
++        (profile==9 || profile==10) ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
 +    // One write port for the catalog and one synchronous read port shared
 +    // by cue lookup and the disk CRC. Keep the short final group separately.
 +    reg [127:0] pool[0:8191];
@@ -702,31 +913,21 @@ index 000000000..b9836a167
 +    reg [127:0] partial;
 +    reg [14:0] partial_word;
 +    wire [127:0] next_row={cat_data,shift};
-+    wire [12:0] key_index=13'd8 + (profile<=2 ?
++    wire [12:0] key_index=13'd8 + (profile<=2 || multi ?
 +        {3'd0,lookup-2'd1,cue[7:0]} : {1'b0,cue});
 +    wire stream_wr;
 +    wire [12:0] stream_dest;
 +    wire [127:0] stream_row;
 +    wire [12:0] dest=stream_wr ? stream_dest : cat_addr[16:4];
 +    wire [127:0] value=stream_wr ? stream_row : next_row;
-+    // The FFEX bitmap is used only after boot. Register its small write
-+    // port before the 256-way decode, independent of the pool address path.
-+    reg ff_wr, ff_track, ff_loop;
-+    reg [7:0] ff_index;
++    wire meta_beat;
++    cps_slot_map routing(.clk(clk),.profile(profile),.header_wr(meta_beat && number==0),
++        .table_wr(stream_wr || (catalog && cat_wr && &cat_addr[3:0])),
++        .addr(addr),.data(data),.dest(dest),.value(value),.ff_play(ff_play),
++        .lookup(lookup_index),.cue_action(cue_action),
++        .ff_loops(ff_loops),.controls(controls),.route_sum(route_sum));
 +    always @(posedge clk) begin
-+        ff_wr<=0;
-+        if(ff_wr) begin
-+            ff_play[ff_index]<=ff_track;
-+            ff_loops[ff_index]<=ff_loop;
-+        end
-+        if(stream_wr || (catalog && cat_wr && &cat_addr[3:0])) begin
-+            pool[dest]<=value;
-+            // Each accepted FFEX bank overwrites the full 01xx bitmap.
-+            ff_wr<=dest>=264 && dest<520;
-+            ff_index<=dest[7:0]-8'd8;
-+            ff_track<=|value[31:0];
-+            ff_loop<=|value[119:96];
-+        end
++        if(stream_wr || (catalog && cat_wr && &cat_addr[3:0])) pool[dest]<=value;
 +        if(armed && streaming && !booted) begin
 +            if(arrivals[1]) sizes[1]<=size[27:0];
 +            if(arrivals[2]) sizes[2]<=size[27:0];
@@ -771,9 +972,9 @@ index 000000000..b9836a167
 +            end
 +            if(downloading && !catalog && !rom_wr && !board_bad && !desc_bad) begin
 +                device_mode<=device_match;
-+                profile<=device_match ? 4'd1 : match;
-+                record_ids<=device_match ? contract[87:64] : ids;
-+                armed<=device_match || |match;
++                profile<=raw_match ? 15 : device_match ? binding : match;
++                record_ids<=raw_match || device_match ? contract[87:64] : ids;
++                armed<=raw_match || device_match || |match;
 +            end
 +        end
 +    end
@@ -817,16 +1018,27 @@ index 000000000..b9836a167
 +    wire [3:0] meta_page;
 +    wire [14:0] new_bias;
 +    wire meta_last, meta_bad;
++    assign meta_beat=beat && probing && streaming && hold && !catalog && !fresh && usable[owner];
++    wire [31:0] expected_routes=device_mode ? approved_routes : legacy_routes;
++    wire bad_policy;
++    wire wrong_routes=automatic_board && meta_last &&
++                      (expected_routes==0 || route_sum!=expected_routes);
 +    wire reject=bad || received!=rounded || !usable[owner] ||
-+        (probing && streaming ? meta_bad : ~digest!=expected);
++        (probing && streaming ? (meta_bad || wrong_routes || (number==0 && bad_policy)) : ~digest!=expected);
 +    wire [7:0] wanted_id=owner==1 ? record_ids[7:0] :
 +                         owner==2 ? record_ids[15:8] : record_ids[23:16];
 +    wire admit=state==CHECK && probing && streaming && meta_last && !reject && hold;
++    // Earlier launchers predate board revision selection.
++    wire [3:0] prior_id=profile==1 ? 4'd8 : profile==4 ? 4'd3 : profile<=7 ? profile : 4'd0;
++    cps_pack_policy policy(.clk(clk),.clear(reset || fresh || catalog),
++        .id(device_mode ? policy_id : prior_id),
++        .header_wr(meta_beat && number==0),.addr(addr),.data(data),.commit(admit),
++        .invalid(bad_policy),.cmd(cmd),.music_policy(music_policy));
 +    cps_slot_stream parser(
 +        .clk(clk),.armed(armed),.begin_page(state==IDLE && hold),
-+        .beat(beat && probing && streaming && hold && !catalog && !fresh && usable[owner]),
++        .beat(meta_beat),
 +        .commit(admit),.ordinal(pass[probe]),.profile(profile),.owner(owner),
-+        .wanted(wanted_id),.size(sizes[owner]),.pool_base(check_base[14:2]),
++        .raw_rows(raw_rows),.wanted(wanted_id),.size(sizes[owner]),.pool_base(check_base[14:2]),
 +        .addr(addr),.data(data),.digest(digest),.page(meta_page),.last(meta_last),
 +        .invalid(meta_bad),.bias(new_bias),.write(stream_wr),.dest(stream_dest),.row(stream_row));
 +    integer slot;
@@ -912,17 +1124,17 @@ index 000000000..b9836a167
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_menu.sv b/modules/cpsplus/hdl/cps_slot_menu.sv
 new file mode 100644
-index 000000000..4d23f1ef2
+index 000000000..2414c7e47
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_menu.sv
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,154 @@
 +// Mirror completed CPU writes only. The host response occupies the first
 +// 32 bytes of a session. All guest fields and native RAM stay untouched.
 +module cps_slot_menu(
 +    input wire clk, reset, ram_cs, vram_cs, ram_ok, rnw, input wire [1:0] dsn,
 +    input wire [17:1] addr, input wire [15:0] dout, ram, input wire [3:0] profile,
 +    input wire [3:1] present, input wire [1:0] active, input wire [3:0] buttons,
-+    input wire issue, input wire [15:0] cmd, input wire [255:0] ff_loops,
++    input wire route, issue, input wire [15:0] cmd, input wire [255:0] ff_loops,
 +    output reg select_key, output reg [1:0] choice, output wire [15:0] result,
 +    output wire takeover, output wire bridge_stop
 +);
@@ -931,14 +1143,15 @@ index 000000000..4d23f1ef2
 +    reg [31:0] generation, echo;
 +    reg open, written, wanted, offered, waiting, initialized;
 +    wire hyper=profile==1;
-+    wire video=profile>=3 && profile<=6;
-+    wire ff=profile==8;
-+    wire [15:0] id=hyper ? 16'h4801 : ff ? 16'h4601 :
++    wire strider=profile==13;
++    wire video=strider || (profile>=3 && profile<=6);
++    wire replay=profile==8 || strider;
++    wire [15:0] id=hyper ? 16'h4801 : strider ? 16'h5302 : replay ? 16'h4601 :
 +        profile==5 ? 16'h4101 : profile==6 ? 16'h4201 : 16'h5401;
 +    wire [15:0] a={addr[15:1],1'b0};
-+    wire [15:0] base=hyper ? 16'hfa24 : ff ? 16'hfd90 : 16'hfe80;
++    wire [15:0] base=hyper ? 16'hfa24 : strider ? 16'hf800 : replay ? 16'hfd90 : 16'hfe80;
 +    wire [15:0] offset=a-base;
-+    wire access=video ? vram_cs && addr[17:16]==2 : (ff || hyper) && ram_cs;
++    wire access=video ? vram_cs && addr[17:16]==2 : (replay || hyper) && ram_cs;
 +    wire write=(ram_cs || vram_cs) && !rnw && !(&dsn);
 +    wire [3:0] mask={present,1'b1};
 +    wire allowed=!hyper || (training!=16'h4854 && (option_state[2:0]==2 ||
@@ -954,9 +1167,9 @@ index 000000000..4d23f1ef2
 +    wire ultra=profile==7 && present[1] && ram_cs && a==16'hfaae;
 +    wire [15:0] flags=merged(ram);
 +    wire [15:0] updated=published==16'hfffe ? 16'd2 : published+16'd2;
-+    assign bridge_stop=ff && valid && waiting && matching && live_cue && offered;
-+    assign takeover=ff && valid && waiting && matching && live_cue &&
-+                    cmd=={7'd0,offered,song[7:0]};
++    assign bridge_stop=profile==8 && valid && waiting && matching && live_cue && offered;
++    assign takeover=replay && valid && waiting && matching && live_cue &&
++                    (strider ? (route==offered && cmd==song) : cmd=={7'd0,offered,song[7:0]});
 +    function automatic [15:0] merged(input [15:0] old_value);
 +        merged={dsn[1] ? old_value[15:8] : dout[15:8],dsn[0] ? old_value[7:0] : dout[7:0]};
 +    endfunction
@@ -971,7 +1184,7 @@ index 000000000..4d23f1ef2
 +        end else begin
 +            if(!write) written<=0;
 +            if(hyper && training==16'h4854) open<=0;
-+            if(ff) begin
++            if(replay) begin
 +                if(|buttons[1:0]) wanted<=!buttons[0];
 +                if(valid && offer==0 && wanted!=active[0] && !select_key &&
 +                   !write && stable_cue && (stopped || live_cue)) begin
@@ -1019,14 +1232,14 @@ index 000000000..4d23f1ef2
 +                            open<=1; seq<=2; generation<=new_gen;
 +                            answer<=0; serial<=0; published<=2;
 +                        end else if(valid && echo==generation) begin
-+                            if(ff && op==5 && ticket==0 && arg==0 && (dout==next_seq || dout==after_next)) begin
++                            if(replay && op==5 && ticket==0 && arg==0 && (dout==next_seq || dout==after_next)) begin
 +                                open<=0; offer<=0; waiting<=0; select_key<=1; choice<=0;
 +                            end else if(dout==next_seq && !waiting) begin
 +                                if(op==2 && ticket==0 && arg<4 && mask[arg[1:0]]) begin
-+                                    if(ff) wanted<=arg[0];
++                                    if(replay) wanted<=arg[0];
 +                                    else begin choice<=arg[1:0]; select_key<=1; end
 +                                    seq<=dout; offer<=0; answer<=0; published<=updated;
-+                                end else if(ff && (op==3 || op==4)) begin
++                                end else if(replay && (op==3 || op==4)) begin
 +                                    if(offer!=0 && ticket==serial && arg=={15'd0,offered} && matching &&
 +                                       op==3 && live_cue) begin
 +                                        waiting<=1; pending<=dout;
@@ -1049,10 +1262,10 @@ index 000000000..4d23f1ef2
 +    end
 +    reg [15:0] response;
 +    always @* case(offset)
-+        0: response=ff ? published : seq;
++        0: response=replay ? published : seq;
 +        2: response=16'h432b;
 +        4: response=16'h0100;
-+        6: response=ff ? 7 : 1;
++        6: response=replay ? 7 : 1;
 +        8: response=generation[31:16];
 +        10: response=generation[15:0];
 +        14: response={12'd0,mask};
@@ -1095,17 +1308,21 @@ index 000000000..287b6f34b
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_stream.sv b/modules/cpsplus/hdl/cps_slot_stream.sv
 new file mode 100644
-index 000000000..e33700c94
+index 000000000..a6a17c19f
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_stream.sv
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,394 @@
 +// CPS3 boot parser. Only the fixed slot directory and its page checks
 +// are read. The disk controller publishes a slot after its last good page.
-+module cps_slot_stream(
++module cps_slot_stream #(
++    // Early boards supply a qualified command policy at their integration
++    // boundary. The default CPS-2 build cannot opt in by mounting a file.
++    parameter EARLY = 0
++) (
 +    input wire clk, armed, begin_page, beat, commit,
 +    input wire [3:0] ordinal, profile,
 +    input wire [1:0] owner, input wire [7:0] wanted,
-+    input wire [27:0] size, input wire [12:0] pool_base,
++    input wire [27:0] size, input wire [12:0] pool_base, raw_rows,
 +    input wire [13:0] addr, input wire [7:0] data, input wire [31:0] digest,
 +    output wire [3:0] page, output wire last, invalid,
 +    output wire [14:0] bias,
@@ -1117,7 +1334,16 @@ index 000000000..e33700c94
 +    reg [3:0] first, audio, pages;
 +    reg [13:0] used;
 +    reg rejected;
-+    wire [12:0] rows=profile>=9 ? 3584 : profile==8 ? 512 : 256;
++    wire latch=EARLY && profile==13;
++    wire early=latch || (EARLY && profile==14);
++    reg [24:0] tail;
++    wire voices=profile==9 || profile==10;
++    wire strider=profile==13;
++    wire supplement=profile==11 || profile==12;
++    // A direct client owns cue semantics. Still check every physical row,
++    // including alignment, page bounds, ADX geometry and loop limits.
++    wire raw=|raw_rows;
++    wire [12:0] rows=raw ? raw_rows : voices ? 3584 : profile==8 ? 512 : 256;
 +    wire [14:0] audio_pages={1'b0,size[27:14]}+{14'd0,|size[13:0]}-{11'd0,audio};
 +    // Geometry settles between the locator and header CRC, 44 bytes apart.
 +    reg [12:0] groups;
@@ -1140,7 +1366,7 @@ index 000000000..e33700c94
 +    end
 +    wire [12:0] item={part,addr[13:4]};
 +    wire direct=item<rows;
-+    wire [12:0] slot_offset=profile<=2 ? {3'b0,owner-2'd1,8'b0} : 0;
++    wire [12:0] slot_offset=(profile<=2 || early || (raw && rows==256)) ? {3'b0,owner-2'd1,8'b0} : 0;
 +    assign page=ordinal==0 ? 0 : first+{1'b0,requested};
 +    assign last=!header && {1'b0,part}+4'd1==pages;
 +    assign invalid=rejected || (!header && ~digest!=page_crc);
@@ -1155,28 +1381,34 @@ index 000000000..e33700c94
 +    reg check_align;
 +    wire [23:0] length=row[55:32], lo=row[87:64], hi=row[119:96];
 +    wire [28:0] finish={1'b0,row[27:0]}+{5'b0,length};
-+    wire voice=(item>=1024 && item<=2092) || (item>=2304 && item<=3372);
-+    wire classic=(item>0 && item<=63 && item!=56) || item==193 ||
-+                 (item>=210 && item<=214) || (wanted==8 ? item>=215 && item<=217 : item==224);
 +    wire ff=(item>=320 && item<=329) || item==332 || (item>=336 && item<=341) ||
 +        item==343 || item==344 || (wanted==9 ?
 +        item==309 || item==368 || item==369 || (item>=372 && item<=376) || (item>=378 && item<=382) :
 +        item>=370 && item<=382);
-+    wire allowed=profile>=9 ? voice || item==59 || (profile==10 && item>=60 && item<=75) :
-+        profile==8 ? ff :
-+        profile==5 ? (item>0 && item<=34) || item==36 || item==37 || (item>=49 && item<=52) :
-+        profile==2 || profile==6 ? (item>0 && item<=58) || (profile==6 && item>=61 && item<=63) :
-+        classic;
-+    wire stop_ok=profile>=9 ? voice : profile==6 && (item==62 || item==63);
++    wire fighter_allowed, fighter_stop;
++    cps_slot_routes permissions(.profile(profile),.code({3'b0,item}),.recording(wanted),.expanded(1'b0),
++        .native_song(),.optional_song(),.fallback(),.alias_hit(),.canonical(),.verb(),
++        .allowed(fighter_allowed),.stop_ok(fighter_stop));
++    wire allowed=profile==8 ? ff : fighter_allowed;
++    // The Z80 suppresses precisely these 66 commands. A partial bank would
++    // silence an unserved native cue. Reject it before advertising any choice.
++    localparam [255:0] STRIDER_PLAY=256'hffff000fff00000001f60000000000000000000002ff6fffff;
++    wire strider_stop=item==23 || item==32 || item==34 || item==35;
++    wire stop_ok=strider ? strider_stop : fighter_stop;
 +    wire empty=row[31:0]==0;
++    // Empty automatic rows may independently stop or suppress. The board
++    // binding verifies every action, including the untouched native rows.
++    wire automatic_board=supplement || voices;
++    wire strider_bad=STRIDER_PLAY[item[7:0]] ? empty :
++                     !empty || row[121:120]!={2{strider_stop}};
 +    wire malformed=empty ? (|row[119:32] || |row[127:122] ||
-+        (row[121] && !stop_ok) || (row[120] && !(profile==8 || stop_ok))) :
++        (!raw && !early && !automatic_board && ((row[121] && !stop_ok) || (row[120] && !(profile==8 || stop_ok))))) :
 +        (|row[31:28] || |row[5:0] || row[27:14] < {10'd0,audio} ||
-+         finish>{1'b0,size} || length==0 || row[63] || row[95] || row[121] || !row[120] ||
++         finish>{1'b0,size} || length==0 || row[63] || row[95] || row[121] || (!raw && !early && !row[120]) ||
 +         (!row[125] && (length[1] || lo[1] || hi[1])) ||
 +         (hi==0 ? (lo!=0 || |row[127:126]) : (lo>=hi || hi>length)) ||
-+         (row[124] && (row[125] || {1'b0,hi}+25'd8100>{1'b0,length} ||
-+                       {1'b0,lo}+25'd8100>={1'b0,hi})));
++         (row[124] && (row[125] || &tail || {1'b0,hi}+tail>{1'b0,length} ||
++                       {1'b0,lo}+tail>={1'b0,hi})));
 +    always @(posedge clk) begin
 +        if(!armed) used<=0;
 +        else if(commit) used<=used+{1'b0,groups};
@@ -1192,11 +1424,25 @@ index 000000000..e33700c94
 +            if(header) begin
 +                case(addr)
 +                    7: if(row[127:64]!=64'h1000000141325043) rejected<=1;
++                    143: if(early && row[127:96]!=(latch ? 32'h00800180 : 32'h00f18000))
++                        rejected<=1;
++                    297: begin
++                        tail<=25'd8100;
++                        if(raw && row[127:112]!=7200) tail<=25'h1ffffff;
++                        if(early) case(row[127:112])
++                            0: tail<=25'h1ffffff;
++                            7200: tail<=25'd8100;
++                            44096: tail<=25'd49608;
++                            48000: tail<=25'd54000;
++                            default: rejected<=1;
++                        endcase
++                    end
 +                    351: begin
 +                        first<=row[51:48]; audio<=row[59:56];
 +                        pages<=row[59:56]-row[51:48];
 +                        if(row[31:0]!=32'h33535043 || row[39:32]!=wanted ||
-+                           row[47:40]!={7'b0,profile>=9} || row[55:48]<2 || row[55:48]>6 ||
++                           (early && (latch ? (wanted<16 || wanted>32 || wanted==25) : wanted!=25)) ||
++                           (raw ? |row[47:41] : row[47:40]!={7'b0,voices || supplement}) || row[55:48]<(latch ? 1 : 2) || row[55:48]>6 ||
 +                           row[63:56]<=row[55:48] || row[63:56]>row[55:48]+8 ||
 +                           row[95:64]!={19'd0,rows} || row[127:96]!={4'b0,size})
 +                            rejected<=1;
@@ -1215,18 +1461,257 @@ index 000000000..e33700c94
 +                    check_align<=1;
 +                    if(field[0]) rejected<=1;
 +                end
-+                if(&addr[3:0] && ((|row && !allowed) || malformed ||
-+                    (profile>=9 && allowed && !row[120]))) rejected<=1;
++                if(&addr[3:0] && (malformed || (!raw && !early && (strider ? strider_bad :
++                    (!automatic_board && |row && !allowed))))) rejected<=1;
 +            end
 +        end
 +    end
 +endmodule
++
++// A single synchronous read serves either game queries or the automatic
++// driver. The disk must pass all integrity checks before releasing reset.
++// Route checks cover CP2A bytes 140-183 and STOP/PLAY/suppress per cue.
++// Offsets, gain, loops and audio have separate integrity checks.
++module cps_slot_map(
++    input wire clk, header_wr, table_wr, input wire [3:0] profile,
++    input wire [13:0] addr, input wire [7:0] data,
++    input wire [12:0] dest, input wire [127:0] value,
++    input wire [11:0] lookup, output reg [2:0] cue_action,
++    output reg [255:0] ff_play, ff_loops,
++    output reg [127:0] controls, output wire [31:0] route_sum
++);
++    wire companion=profile>=9 && profile<=12;
++    wire wide=profile==9 || profile==10;
++    wire [2:0] action={value[121], |value[31:0], value[120]};
++    reg [2:0] directory[0:4095];
++    reg pending, high, low;
++    reg [7:0] index;
++    reg route_pending;
++    reg [2:0] staged;
++    reg [31:0] checksum;
++    assign route_sum=~checksum;
++    function automatic [31:0] step(input [31:0] prev, input [7:0] b);
++        integer i;
++        begin
++            step=prev ^ {24'b0,b};
++            for(i=0;i<8;i=i+1)
++                step=(step>>1) ^ (step[0] ? 32'hedb88320 : 32'b0);
++        end
++    endfunction
++    always @(posedge clk) begin
++        // Write legacy catalogs as well. Their profile is known only at
++        // the end of the download, when the whole catalog CRC matches.
++        if(table_wr && dest>=8 && dest<4104)
++            directory[dest[11:0]-12'd8]<=action;
++        cue_action<=directory[lookup];
++
++        // FFEX and Strider use separate banks for replay tickets.
++        pending<=table_wr && (profile==13 ? dest>=8 && dest<264 : dest>=264 && dest<520);
++        if(table_wr) begin
++            index<=dest[7:0]-8'd8;
++            high<=|value[31:0];
++            low<=|value[119:96];
++        end
++        if(pending) begin
++            ff_play[index]<=high;
++            ff_loops[index]<=low;
++        end
++        route_pending<=companion && table_wr && dest>=8 && dest<(wide ? 3592 : 264);
++        if(table_wr) staged<=action;
++        if(companion && header_wr && addr>=140 && addr<184) begin
++            checksum<=step(addr==140 ? 32'hffffffff : checksum,data);
++            if(addr>=168) controls<={data,controls[127:8]};
++        end else if(route_pending) checksum<=step(checksum,{5'd0,staged});
++    end
++endmodule
++
++// Load the selected board's CPMD 2 masks while the first disk page is
++// already passing through. Capture only once, after a complete admission.
++// Every other disk must independently satisfy the same board fingerprint.
++module cps_pack_policy(
++    input wire clk, clear, header_wr, commit,
++    input wire [3:0] id, input wire [13:0] addr, input wire [7:0] data,
++    input wire [15:0] cmd,
++    output wire invalid, output wire [12:0] music_policy
++);
++    wire enabled=|id;
++    wire [31:0] approved;
++    cps_policy_fingerprint trust(.id(id),.approved(approved));
++    reg [31:0] magic, expected, body, record_sum;
++    reg [7:0] version;
++    reg [15:0] length;
++    reg malformed, loaded;
++    reg [7:0] songs[0:31], optional_rows[0:31], backing[0:31];
++    reg [15:0] delta;
++    wire json_byte={2'd0,addr}<16'd524+length;
++    wire selected=addr[13:7]=={3'b001,id};
++    function automatic [31:0] step(input [31:0] prev, input [7:0] b);
++        integer i;
++        begin
++            step=prev ^ {24'b0,b};
++            for(i=0;i<8;i=i+1)
++                step=(step>>1) ^ (step[0] ? 32'hedb88320 : 32'b0);
++        end
++    endfunction
++    assign invalid=enabled && (malformed ||
++                   (version!=0 && (length==0 || ~body!=expected)) ||
++                   (version==1 && length>3572) ||
++                   (version==2 && (length>1524 || ~record_sum!=approved || approved==0)));
++    // Native commands and aliases occupy disjoint ranges. Share the
++    // synchronous song lookup. The command is staged before the handshake.
++    wire [15:0] base=cmd-delta;
++    wire [7:0] index=cmd<256 ? cmd[7:0] : base[7:0];
++    reg [7:0] song_byte, optional_byte, backing_byte;
++    wire normal=cmd<256;
++    wire alias_hit=delta!=0 && base<256 && song_byte[index[2:0]];
++    assign music_policy={loaded,normal && song_byte[index[2:0]],
++        normal && optional_byte[index[2:0]],normal && backing_byte[index[2:0]],
++        alias_hit,base[7:0]};
++    always @(posedge clk) begin
++        song_byte<=songs[index[7:3]];
++        optional_byte<=optional_rows[index[7:3]];
++        backing_byte<=backing[index[7:3]];
++        if(clear) loaded<=0;
++        else if(enabled && commit && version==2 && !invalid) loaded<=1;
++        if(header_wr && enabled) begin
++            if(addr==0) begin
++                malformed<=0;
++                body<=32'hffffffff;
++                record_sum<=32'hffffffff;
++            end
++            if(addr>=512 && addr<516) magic<={data,magic[31:8]};
++            if(addr==516) begin
++                version<=data;
++                // Original CPS3 media can have an entirely empty CPMD area.
++                if(data==0 ? magic!=0 : (magic!=32'h444d5043 || data>2)) malformed<=1;
++            end
++            if(addr==517 && |data) malformed<=1;
++            if(addr>=518 && addr<4096 && version==0 && |data) malformed<=1;
++            if(addr==518 || addr==519) length<={data,length[15:8]};
++            if(addr>=520 && addr<524) expected<={data,expected[31:8]};
++            if(addr>=524 && addr<4096) begin
++                if(version==2 || (version==1 && json_byte)) body<=step(body,data);
++                if(version==2 && addr<2048 && (json_byte)==(data==0)) malformed<=1;
++                if(version==1 && !json_byte && data!=0) malformed<=1;
++            end
++            if(selected && version==2) begin
++                record_sum<=step(record_sum,data);
++                if(!loaded) case(addr[6:5])
++                    0: songs[addr[4:0]]<=data;
++                    1: optional_rows[addr[4:0]]<=data;
++                    2: backing[addr[4:0]]<=data;
++                    3: if(addr[4:0]<2) delta<={data,delta[15:8]};
++                endcase
++            end
++        end
++    end
++endmodule
++
++// Generated by cpsplus.evolution.shared.fighter_bindings
++module cps_slot_routes(
++    input wire [3:0] profile, input wire [15:0] code,
++    input wire [7:0] recording, input wire expanded,
++    output wire native_song, optional_song, fallback, alias_hit, allowed, stop_ok,
++    output wire [7:0] canonical, output reg [3:0] verb
++);
++    reg [255:0] songs, extensions, defaults, stops, permissions;
++    reg [15:0] offset;
++    wire [15:0] original=code-offset;
++    assign canonical=original[7:0];
++    assign alias_hit=offset!=0 && original<256 && songs[canonical];
++    assign native_song=code<256 && songs[code[7:0]];
++    assign optional_song=code<256 && extensions[code[7:0]];
++    assign fallback=code<256 && defaults[code[7:0]];
++    assign allowed=native_song || (optional_song && permissions[code[7:0]]);
++    assign stop_ok=code<256 && stops[code[7:0]];
++    always @* begin
++        permissions=0;
++        case(recording)
++            1,3,2: permissions=256'h0000000100000000000000000000000000000000000000000000000000000000;
++            8: permissions=256'h0000000003800000000000000000000000000000000000000000000000000000;
++            7: permissions=256'h000000000000000000000000000000000000000000000000a000000000000000;
++            default: ;
++        endcase
++        songs=0; extensions=0; defaults=0; stops=0; offset=0;
++        case(profile)
++            1: begin
++                songs=256'h00000000007c000200000000000000000000000000000000fefffffffffffffe;
++                extensions=256'h0000000103800000000000000000000000000000000000000000000000000000;
++                if(expanded) defaults=256'h0000000103800000000000000000000000000000000000000000000000000000;
++            end
++            2: begin
++                songs=256'h00000000000000000000000000000000000000000000000047fffffffffffffe;
++            end
++            3,4: begin
++                songs=256'h00000000007c000200000000000000000000000000000000fefffffffffffffe;
++                extensions=256'h0000000100000000000000000000000000000000000000000000000000000000;
++            end
++            5: begin
++                songs=256'h000000000000000000000000000000000000000000000000001e0037fffffffe;
++            end
++            6: begin
++                songs=256'h00000000000000000000000000000000000000000000000047fffffffffffffe;
++                extensions=256'h000000000000000000000000000000000000000000000000a000000000000000;
++                defaults=256'h0000000000000000000000000000000000000000000000002000000000000000;
++                stops=256'h000000000000000000000000000000000000000000000000c000000000000000;
++            end
++            7: begin
++                songs=256'h00000000007c000200000000000000000000000000000000fefffffffffffffe;
++                extensions=256'h0000000003800000000000000000000000000000000000000000000000000000;
++                offset=16'd511;
++            end
++            default: ;
++        endcase
++        verb=0;
++        case(profile)
++            1,3,4,7: case(code)
++                16'hff00: verb=2;
++                16'hff05: verb=2;
++                16'hff07: verb=4;
++                16'hff0e: verb=15;
++                16'hff0f: verb=7;
++                default: ;
++            endcase
++            2,6: case(code)
++                16'hff00: verb=2;
++                16'hff05: verb=2;
++                16'hff06: verb=4;
++                16'hff07: verb=4;
++                16'hff0e: verb=15;
++                16'hff0f: verb=7;
++                default: ;
++            endcase
++            5: case(code)
++                16'hff00: verb=2;
++                16'hff07: verb=4;
++                16'hff0e: verb=15;
++                16'hff0f: verb=7;
++                default: ;
++            endcase
++            default: ;
++        endcase
++    end
++endmodule
++
++module cps_policy_fingerprint(input wire [3:0] id, output reg [31:0] approved);
++    always @* case(id)
++        4'd1: approved=32'hf8a41e05;
++        4'd2: approved=32'haf6aec97;
++        4'd3: approved=32'h2c4887b4;
++        4'd5: approved=32'hd8be688a;
++        4'd6: approved=32'h0a9d8e52;
++        4'd7: approved=32'h9b291e8a;
++        4'd8: approved=32'h9e638056;
++        4'd11: approved=32'ha57d3b64;
++        default: approved=0;
++    endcase
++endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_unit.sv b/modules/cpsplus/hdl/cps_slot_unit.sv
 new file mode 100644
-index 000000000..bf4325c95
+index 000000000..2239f93dc
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_unit.sv
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,101 @@
 +// Stock Main image transport, 96 MHz game and HPS clocks on CPS-2.
 +// Host pins are packed only across the generic JTFRAME game boundary.
 +module cps_slot_unit #(
@@ -1256,14 +1741,17 @@ index 000000000..bf4325c95
 +    wire [31:0] lba;
 +    wire [5:0] blocks;
 +    wire [1:0] choice, active, target, bank, requested, port_choice, menu_choice;
-+    wire device_mode, mapped, port_select, menu_select;
++    wire expanded, device_mode, mapped, port_select, menu_select;
 +    wire [15:0] menu_result;
 +    wire [11:0] cue;
 +    wire [15:0] cmd;
-+    wire issue, takeover, bridge_stop, entry_valid;
++    wire route, issue, takeover, bridge_stop, entry_valid;
 +    reg [3:0] last_osd;
 +    wire [3:0] buttons=osd & ~last_osd;
 +    wire [255:0] ff_play, ff_loops;
++    wire [127:0] controls;
++    wire [2:0] cue_action;
++    wire [12:0] music_policy;
 +    wire [127:0] entry;
 +    wire [13:0] page;
 +    wire [10:0] word_addr;
@@ -1273,29 +1761,64 @@ index 000000000..bf4325c95
 +    always @(posedge clk) begin powerup<=0; last_osd<=osd; end
 +    wire reset=game_reset || !dynamic_mode;
 +    assign {catalog,cat_wr,cat_addr,cat_data,mounted,size,ack,wr,sd_addr,data,osd}=rx;
++    wire raw, locked, play, control_write;
++    wire [15:0] domain, transport, last_cue, ticket;
 +    // Page and key visibility are separate from the binary key and label group.
-+    wire [1:0] labels=profile==1 ? 0 : profile==7 ? 2 : 1;
-+    wire [3:1] choices=profile>=9 ? 0 : present;
++    wire [1:0] labels=raw ? 3 : profile==1 ? 0 : profile==7 ? 2 : 1;
++    wire [3:1] choices=locked ? 0 : profile>=9 && profile<=12 ? 0 : present;
 +    assign tx={rd,lba,blocks,1'b1,labels,active,choices,|choices};
 +    assign capability=reset || !present[1] ? 0 :
 +        profile==7 ? 1 : profile==9 ? 5 : profile==10 ? 3 : 0;
-+    assign choice=device_mode ? port_choice : menu_choice;
-+    assign select_key=device_mode ? port_select : menu_select;
-+    assign result=device_mode ? ram : menu_result;
-+    cps_slot_audio audio(.enabled(device_mode),.select_key(port_select),.choice(port_choice),.*);
++    // Discovery and queries never claim the existing selector. Arbitrate
++    // only a valid SELECT strobe, leaving the mailbox active on CPSM4.
++    // Game-owned cue handoffs finish with the existing replay ticket.
++    wire replay=profile==8 || profile==13;
++    wire use_port=raw || (port_select && !replay);
++    wire [3:0] menu_buttons=replay && port_select ? (4'b1<<port_choice) : buttons;
++    assign choice=use_port ? port_choice : menu_choice;
++    assign select_key=use_port ? port_select : menu_select;
++    assign result=raw ? ram : menu_result;
++    cps_slot_audio audio(
++        .enabled(raw || (device_mode && profile!=2 && (profile<9 || profile==13))),
++        .query_enabled(raw || !replay),.select_key(port_select),.choice(port_choice),.*);
 +    cps_slot_disk #(.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) disk(
 +        .reset(powerup),.lookup(target),.applied_key(active),.query_data(dout),.addr(sd_addr),.*);
-+    cps_slot_menu menu(.addr(ram_addr),.reset(reset || device_mode),
++    cps_slot_menu menu(.addr(ram_addr),.buttons(menu_buttons),.reset(reset || raw),
 +        .choice(menu_choice),.select_key(menu_select),.result(menu_result),.*);
-+    cps_slot_control control(.data(dout[7:0]),.*);
-+    cps_slot_cache cache(.commit(start),.*);
++    // Disconnect legacy mailbox, QSound and Z80 overrides even before
++    // discovery. A direct client may never suppress a native bus cycle.
++    wire [1:0] d_active, old_active, old_requested, old_target;
++    wire [11:0] d_cue, old_cue;
++    wire [127:0] d_row, old_row;
++    wire [7:0] old_data;
++    wire d_prepare, d_flush, d_start, d_stop, d_held;
++    wire old_prepare, old_flush, old_start, old_stop, old_held, old_gate, old_replace, old_fade;
++    assign active=raw ? d_active : old_active;
++    assign requested=raw ? d_active : old_requested;
++    assign target=raw ? d_active : old_target;
++    assign cue=raw ? d_cue : old_cue;
++    assign row=raw ? d_row : old_row;
++    assign {prepare,flush,start,stop,held}=raw ?
++        {d_prepare,d_flush,d_start,d_stop,d_held} :
++        {old_prepare,old_flush,old_start,old_stop,old_held};
++    assign sound_data=raw ? dout[7:0] : old_data;
++    assign gate=!raw && old_gate;
++    assign replacing=!raw && old_replace;
++    assign fade=!raw && old_fade;
++    cps_slot_direct device(.reset(reset || !raw),.active(d_active),.cue(d_cue),.row(d_row),
++        .prepare(d_prepare),.flush(d_flush),.start(d_start),.stop(d_stop),.held(d_held),.*);
++    cps_slot_control control(.reset(reset || raw),.data(dout[7:0]),.sound_data(old_data),
++        .gate(old_gate),.replacing(old_replace),.fade(old_fade),.active(old_active),
++        .requested(old_requested),.target(old_target),.cue(old_cue),.row(old_row),
++        .prepare(old_prepare),.flush(old_flush),.start(old_start),.stop(old_stop),.held(old_held),.*);
++    cps_slot_cache cache(.commit(start),.xfade_bytes(16'd8100),.*);
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_writer.sv b/modules/cpsplus/hdl/cps_slot_writer.sv
 new file mode 100644
-index 000000000..0f7c7e5b4
+index 000000000..ccd539a7c
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_writer.sv
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,35 @@
 +// Only admitted EX pause receivers see an altered CFFB at the original
 +// music volume read. Stock Alpha 2 has no receiver. Check IX at D002.
 +module cps_slot_writer(
@@ -1320,7 +1843,9 @@ index 000000000..0f7c7e5b4
 +                        4: writer<=address==16'h6fa0;
 +                        5: writer<=address==16'h6ebb;
 +                        6: writer<=address==16'h6eca;
-+                        7: writer<=address==16'h4d37;
++                        // The newer Ultra receiver first branches on CFFB at
++                        // 0ac9. Older receivers jump straight to the 4d37 guard.
++                        7: writer<=address==16'h0ac9 || address==16'h4d37;
 +                        default: writer<=0;
 +                    endcase
 +                end
@@ -1330,7 +1855,7 @@ index 000000000..0f7c7e5b4
 +                         address==16'hcffb;
 +endmodule
 diff --git a/modules/cpsplus/hdl/cpsplus_top.v b/modules/cpsplus/hdl/cpsplus_top.v
-index 13ed17c19..5afc4fc60 100644
+index 13ed17c19..68cb78905 100644
 --- a/modules/cpsplus/hdl/cpsplus_top.v
 +++ b/modules/cpsplus/hdl/cpsplus_top.v
 @@ -40,6 +40,10 @@ module cpsplus_top #(parameter
@@ -1454,7 +1979,7 @@ index 13ed17c19..5afc4fc60 100644
 +    .trk_loop_start_smp ( slot_mode ? slot_ls : trk_lstart_smp ),
 +    .trk_loop_end_smp   ( slot_mode ? slot_le : trk_lend_smp ),
 +    .fade_law ( slot_mode ? (old_fade ? 2'd2 : 2'd1) : (fade_law) ),
-+    .fade_const1 ( slot_mode ? (old_fade ? 32'd1092 : 32'd65535) : (fade_const1) ),
++    .fade_const1 ( slot_mode ? (old_fade ? 32'd1092 : slot_profile==13 ? 32'd23 : 32'd65535) : (fade_const1) ),
 +    .fade_const2 ( slot_mode ? (old_fade ? 32'd60 : 32'd0) : (fade_const2) ),
 +    .fade_trig ( slot_mode ? (slot_fade) : (fade_trig) ),
 +    .fade_target ( slot_mode ? (7'd0) : (fade_target) ),
@@ -1623,7 +2148,7 @@ index 3cfb6d86b..ebd3808fb 100644
          if k&0xf == 0xf {
              fmt.Fprintln(f, "")
 diff --git a/modules/jtframe/target/mister/cfgstr b/modules/jtframe/target/mister/cfgstr
-index 7323c112a..9c8373b5c 100644
+index 7323c112a..2ccfcb1f6 100644
 --- a/modules/jtframe/target/mister/cfgstr
 +++ b/modules/jtframe/target/mister/cfgstr
 @@ -35,7 +35,7 @@ d5P1oAD,Crop Offset,0,2,4,8,10,12,-12,-10,-8,-6,-4,-2;
@@ -1631,7 +2156,7 @@ index 7323c112a..9c8373b5c 100644
      {{ .CORE_OSD }}
  {{ end }}
 -{{ if .CPSPLUS }}OEF,Arranged volume,100%,125%,150%,75%;{{ end }}
-+{{ if .CPSPLUS }}HFS1,CPK,1;HFS2,CPK,2;HFS3,CPK,3;h7P2,Soundtrack;h7hBP2T[64],Original;h7HBhCP2T[64],Original;h7HBHCP2T[64],Original *;HDHEh8HBP2T[65],Arrange (Hyper);HDHEh8hBhCP2T[65],Arrange (Hyper);HDHEh8hBHCP2T[65],Arrange (Hyper) *;HDHEh9hBP2T[66],Arrange (Ultra);HDHEh9HBHCP2T[66],Arrange (Ultra);HDHEh9HBhCP2T[66],Arrange (Ultra) *;HDHEhAHBP2T[67],CPS-1 Soundtrack;HDHEhAhBHCP2T[67],CPS-1 Soundtrack;HDHEhAhBhCP2T[67],CPS-1 Soundtrack *;hDHEh8HBP2T[65],Arrange;hDHEh8hBhCP2T[65],Arrange;hDHEh8hBHCP2T[65],Arrange *;hDHEh9hBP2T[66],SNES Soundtrack;hDHEh9HBHCP2T[66],SNES Soundtrack;hDHEh9HBhCP2T[66],SNES Soundtrack *;HDhEh8HBP2T[65],Modern;HDhEh8hBhCP2T[65],Modern;HDhEh8hBHCP2T[65],Modern *;OEF,Arranged volume,100%,125%,150%,75%;{{ end }}
++{{ if .CPSPLUS }}HFS1,CPK,1;HFS2,CPK,2;HFS3,CPK,3;P2,Soundtrack;h7hBP2T[64],Original;h7HBhCP2T[64],Original;h7HBHCP2T[64],Original *;HDHEh8HBP2T[65],Arrange (Hyper);HDHEh8hBhCP2T[65],Arrange (Hyper);HDHEh8hBHCP2T[65],Arrange (Hyper) *;HDHEh9hBP2T[66],Arrange (Ultra);HDHEh9HBHCP2T[66],Arrange (Ultra);HDHEh9HBhCP2T[66],Arrange (Ultra) *;HDHEhAHBP2T[67],CPS-1 Soundtrack;HDHEhAhBHCP2T[67],CPS-1 Soundtrack;HDHEhAhBhCP2T[67],CPS-1 Soundtrack *;hDHEh8HBP2T[65],Arrange;hDHEh8hBhCP2T[65],Arrange;hDHEh8hBHCP2T[65],Arrange *;hDHEh9hBP2T[66],SNES Soundtrack;hDHEh9HBHCP2T[66],SNES Soundtrack;hDHEh9HBhCP2T[66],SNES Soundtrack *;HDhEh8HBP2T[65],Modern;HDhEh8hBhCP2T[65],Modern;HDhEh8hBHCP2T[65],Modern *;hDhEh8HBP2T[65],Pack 1;hDhEh8hBhCP2T[65],Pack 1;hDhEh8hBHCP2T[65],Pack 1 *;hDhEh9hBP2T[66],Pack 2;hDhEh9HBHCP2T[66],Pack 2;hDhEh9HBhCP2T[66],Pack 2 *;hDhEhAHBP2T[67],Pack 3;hDhEhAhBHCP2T[67],Pack 3;hDhEhAhBhCP2T[67],Pack 3 *;P2OEF,Volume,100%,125%,150%,75%;{{ end }}
  {{ if .JTFRAME_JOY1_POS }}          OIJ,Player 1 character,First,Second,Third,Fourth; {{ end }}
  {{ if .JTFRAME_OSD_VOL }}           O67,FX volume,high,highest,lowest,low; {{ end }}
  {{ if .JTFRAME_OSD_TEST }}          OA,Service mode,Off,On; {{ end }}

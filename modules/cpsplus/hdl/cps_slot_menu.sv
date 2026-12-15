@@ -4,7 +4,7 @@ module cps_slot_menu(
     input wire clk, reset, ram_cs, vram_cs, ram_ok, rnw, input wire [1:0] dsn,
     input wire [17:1] addr, input wire [15:0] dout, ram, input wire [3:0] profile,
     input wire [3:1] present, input wire [1:0] active, input wire [3:0] buttons,
-    input wire issue, input wire [15:0] cmd, input wire [255:0] ff_loops,
+    input wire route, issue, input wire [15:0] cmd, input wire [255:0] ff_loops,
     output reg select_key, output reg [1:0] choice, output wire [15:0] result,
     output wire takeover, output wire bridge_stop
 );
@@ -13,14 +13,15 @@ module cps_slot_menu(
     reg [31:0] generation, echo;
     reg open, written, wanted, offered, waiting, initialized;
     wire hyper=profile==1;
-    wire video=profile>=3 && profile<=6;
-    wire ff=profile==8;
-    wire [15:0] id=hyper ? 16'h4801 : ff ? 16'h4601 :
+    wire strider=profile==13;
+    wire video=strider || (profile>=3 && profile<=6);
+    wire replay=profile==8 || strider;
+    wire [15:0] id=hyper ? 16'h4801 : strider ? 16'h5302 : replay ? 16'h4601 :
         profile==5 ? 16'h4101 : profile==6 ? 16'h4201 : 16'h5401;
     wire [15:0] a={addr[15:1],1'b0};
-    wire [15:0] base=hyper ? 16'hfa24 : ff ? 16'hfd90 : 16'hfe80;
+    wire [15:0] base=hyper ? 16'hfa24 : strider ? 16'hf800 : replay ? 16'hfd90 : 16'hfe80;
     wire [15:0] offset=a-base;
-    wire access=video ? vram_cs && addr[17:16]==2 : (ff || hyper) && ram_cs;
+    wire access=video ? vram_cs && addr[17:16]==2 : (replay || hyper) && ram_cs;
     wire write=(ram_cs || vram_cs) && !rnw && !(&dsn);
     wire [3:0] mask={present,1'b1};
     wire allowed=!hyper || (training!=16'h4854 && (option_state[2:0]==2 ||
@@ -36,9 +37,9 @@ module cps_slot_menu(
     wire ultra=profile==7 && present[1] && ram_cs && a==16'hfaae;
     wire [15:0] flags=merged(ram);
     wire [15:0] updated=published==16'hfffe ? 16'd2 : published+16'd2;
-    assign bridge_stop=ff && valid && waiting && matching && live_cue && offered;
-    assign takeover=ff && valid && waiting && matching && live_cue &&
-                    cmd=={7'd0,offered,song[7:0]};
+    assign bridge_stop=profile==8 && valid && waiting && matching && live_cue && offered;
+    assign takeover=replay && valid && waiting && matching && live_cue &&
+                    (strider ? (route==offered && cmd==song) : cmd=={7'd0,offered,song[7:0]});
     function automatic [15:0] merged(input [15:0] old_value);
         merged={dsn[1] ? old_value[15:8] : dout[15:8],dsn[0] ? old_value[7:0] : dout[7:0]};
     endfunction
@@ -53,7 +54,7 @@ module cps_slot_menu(
         end else begin
             if(!write) written<=0;
             if(hyper && training==16'h4854) open<=0;
-            if(ff) begin
+            if(replay) begin
                 if(|buttons[1:0]) wanted<=!buttons[0];
                 if(valid && offer==0 && wanted!=active[0] && !select_key &&
                    !write && stable_cue && (stopped || live_cue)) begin
@@ -101,14 +102,14 @@ module cps_slot_menu(
                             open<=1; seq<=2; generation<=new_gen;
                             answer<=0; serial<=0; published<=2;
                         end else if(valid && echo==generation) begin
-                            if(ff && op==5 && ticket==0 && arg==0 && (dout==next_seq || dout==after_next)) begin
+                            if(replay && op==5 && ticket==0 && arg==0 && (dout==next_seq || dout==after_next)) begin
                                 open<=0; offer<=0; waiting<=0; select_key<=1; choice<=0;
                             end else if(dout==next_seq && !waiting) begin
                                 if(op==2 && ticket==0 && arg<4 && mask[arg[1:0]]) begin
-                                    if(ff) wanted<=arg[0];
+                                    if(replay) wanted<=arg[0];
                                     else begin choice<=arg[1:0]; select_key<=1; end
                                     seq<=dout; offer<=0; answer<=0; published<=updated;
-                                end else if(ff && (op==3 || op==4)) begin
+                                end else if(replay && (op==3 || op==4)) begin
                                     if(offer!=0 && ticket==serial && arg=={15'd0,offered} && matching &&
                                        op==3 && live_cue) begin
                                         waiting<=1; pending<=dout;
@@ -131,10 +132,10 @@ module cps_slot_menu(
     end
     reg [15:0] response;
     always @* case(offset)
-        0: response=ff ? published : seq;
+        0: response=replay ? published : seq;
         2: response=16'h432b;
         4: response=16'h0100;
-        6: response=ff ? 7 : 1;
+        6: response=replay ? 7 : 1;
         8: response=generation[31:16];
         10: response=generation[15:0];
         14: response={12'd0,mask};

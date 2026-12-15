@@ -1,17 +1,17 @@
 // Each lane owns three 16 KiB pages. Fill only inactive ways. Publish the
 // tag after CRC, and discard a canceled fill even when its ACK arrives late.
-module cps_slot_cache(
+module cps_slot_cache #(parameter integer BANK_BITS=2)(
     input wire clk, reset, flush, prepare, commit,
-    input wire [1:0] target, input wire [127:0] row,
+    input wire [BANK_BITS-1:0] target, input wire [15:0] xfade_bytes, input wire [127:0] row,
     output wire primed,
     input wire mem_rd, input wire [28:0] mem_addr,
     output reg mem_ack, output reg [63:0] mem_data,
-    output reg request, output reg [1:0] bank, output reg [13:0] page,
+    output reg request, output reg [BANK_BITS-1:0] bank, output reg [13:0] page,
     input wire accept, done, failed, store,
     input wire [10:0] word_addr, input wire [63:0] word_data
 );
     reg [63:0] memory[0:12287];
-    reg [1:0] source[0:1];
+    reg [BANK_BITS-1:0] source[0:1];
     reg [13:0] tag[0:5], next_page[0:1], last[0:1], wrap[0:1];
     reg [5:0] valid;
     reg [1:0] running, loops, finished;
@@ -35,9 +35,9 @@ module cps_slot_cache(
     wire hit=valid[head] && tag[head]==wanted;
     wire advance=valid[next_way] && tag[next_way]==wanted;
     wire [2:0] slot=hit ? head : next_way;
-    // ADX crossfades consume 225 extra stereo frames and resume past
+    // ADX crossfades consume the declared tail and resume past
     // the cached head. The last pass of a finite loop includes the outro.
-    wire [31:0] extra=row[124] ? 32'd8100 : 0;
+    wire [31:0] extra=row[124] ? {16'b0,xfade_bytes} : 0;
     wire [31:0] end_file=row[31:0]+{8'd0,row[55:32]}-1;
     wire [31:0] endpoint=|row[119:96] ? row[31:0]+{8'd0,row[119:96]}+extra-1 : end_file;
     wire [31:0] restart=row[31:0]+{8'd0,row[87:64]}+extra;

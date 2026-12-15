@@ -294,7 +294,7 @@ cpsplus_player u_player (
     .trk_loop_start_smp ( slot_mode ? slot_ls : trk_lstart_smp ),
     .trk_loop_end_smp   ( slot_mode ? slot_le : trk_lend_smp ),
     .fade_law ( slot_mode ? (old_fade ? 2'd2 : 2'd1) : (fade_law) ),
-    .fade_const1 ( slot_mode ? (old_fade ? 32'd1092 : 32'd65535) : (fade_const1) ),
+    .fade_const1 ( slot_mode ? (old_fade ? 32'd1092 : slot_profile==13 ? 32'd23 : 32'd65535) : (fade_const1) ),
     .fade_const2 ( slot_mode ? (old_fade ? 32'd60 : 32'd0) : (fade_const2) ),
     .fade_trig ( slot_mode ? (slot_fade) : (fade_trig) ),
     .fade_target ( slot_mode ? (7'd0) : (fade_target) ),

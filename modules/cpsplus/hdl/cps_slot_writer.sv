@@ -22,7 +22,9 @@ module cps_slot_writer(
                         4: writer<=address==16'h6fa0;
                         5: writer<=address==16'h6ebb;
                         6: writer<=address==16'h6eca;
-                        7: writer<=address==16'h4d37;
+                        // The newer Ultra receiver first branches on CFFB at
+                        // 0ac9. Older receivers jump straight to the 4d37 guard.
+                        7: writer<=address==16'h0ac9 || address==16'h4d37;
                         default: writer<=0;
                     endcase
                 end
