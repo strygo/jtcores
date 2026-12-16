@@ -40,7 +40,7 @@
     "modules/cpsplus/evolution-z80/patches/0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "modules/cpsplus/evolution-z80/patches/0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "modules/cpsplus/evolution-z80/patches/0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "4aec0eccb1b87245be391d46c600d149c1e224031f171586dd6d37af93ec0efa",
+    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "d5373e7b5a897fa5e12543d76f1256e607e56726ceee1932b3c5164c04818fca",
     "modules/cpsplus/evolution-z80/preflight_validation.json": "61417bc81dcac4e91b9689391cca2700ba21027755b3b9fe350d21d4c1c33ef4",
     "modules/cpsplus/evolution-z80/source.json": "39beadd20463fe14c4809497a65b507efec8f53a5a578158f90b7c6b2f16c08a",
     "modules/cpsplus/evolution-z80/unified_validation.json": "65229b3ed07c323b1c6531c099fd422d5aeeb5a608a2c088fd3c718c4df8a45c",
@@ -82,7 +82,7 @@
     "0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "0024-shared-soundtrack-slots.patch": "4aec0eccb1b87245be391d46c600d149c1e224031f171586dd6d37af93ec0efa"
+    "0024-shared-soundtrack-slots.patch": "d5373e7b5a897fa5e12543d76f1256e607e56726ceee1932b3c5164c04818fca"
   },
   "private_use": "Experimental Shared CPS-2 slots. No public release or shared core update.",
   "program_mib_supported": [
@@ -128,7 +128,7 @@
     "modules/jtframe/hdl/inc/jtframe_game_instance.v": "2e77e30842486fd9dd76536a4c4053b95f538d9d6db09bd7bb5f222a164faf80",
     "modules/jtframe/hdl/inc/jtframe_mem_ports.inc": "a2c43c9951b7c28d612e3574e0e06ee1573df9a3165c126c26a696b120f7236a",
     "modules/jtframe/hdl/sdram/jtframe_romrq_bcache.v": "af1843a4db9aae57a23699a044ce3179876cd7770639676203b340adbf3efe5d",
-    "modules/jtframe/hdl/sdram/jtframe_sdram64.v": "a80bdb375731f2d862e1f37f877df05cb127eef48a73ee9bba7cf7be7ba6f298",
+    "modules/jtframe/hdl/sdram/jtframe_sdram64.v": "f0931a634518211293c54ed047b2569078e9a6fec338dad9f6a4b1061a36ec76",
     "modules/jtframe/hdl/sdram/jtframe_sdram64_bank.v": "9029fc5807bb22f2d90fd6aa512120fc7889768068b17a1349096e4a6cd18707",
     "modules/jtframe/hdl/sdram/jtframe_sdram64_latch.v": "f83d09116046fa3f082a9a2ebeaaec70db34fae136b88abeab47461e242010f0",
     "modules/jtframe/hdl/sdram/jtframe_sdram64_rfsh.v": "1e8b4badcbc48cdd246ed636c153cff5e58e3c850c650d9791162085e08b455e",
