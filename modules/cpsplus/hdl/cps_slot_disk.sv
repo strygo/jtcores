@@ -11,7 +11,7 @@ module cps_slot_disk #(
     output reg [6:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
     output wire hold, output reg [6:1] present, output wire dynamic_mode, streaming,
     output wire [47:0] catalog_bus, input wire [31:0] catalog_q,
-    output wire [1:0] page_group, output wire [16:0] stock_gain, output wire [3:0] stock_driver,
+    output wire [1:0] page_group, output wire [16:0] stock_gain, output reg [3:0] stock_driver,
     output reg [3:0] profile, output reg device_mode,
     output wire raw, locked, output wire [15:0] domain,
     output wire [12:0] music_policy,
@@ -67,7 +67,6 @@ module cps_slot_disk #(
         .contract(contract),.extended(extended),.binding(binding),.policy_id(policy_id),.routes(approved_routes),.stock_gain(stock_gain));
     wire stock=profile==14;
     assign page_group=stock ? contract[57:56] : 0;
-    assign stock_driver=stock ? policy_id : 0;
     wire [26:0] sound_base={1'b0,sound_start,10'b0}+(extended ? 27'd128 : 27'd64);
     wire [26:0] sound_limit={1'b0,sound_end,10'b0}+(extended ? 27'd128 : 27'd64);
     wire [31:0] next_sound=crc(rom_addr==sound_base ? 32'hffffffff : sound_crc,rom_data);
@@ -182,7 +181,9 @@ module cps_slot_disk #(
                 default: ;
             endcase
         end
-        if(reset || fresh || catalog) begin record_ids<=0; device_mode<=0; end
+        if(reset || fresh || catalog) begin
+            record_ids<=0; device_mode<=0; stock_driver<=0;
+        end
         if(reset) begin
             board_n<=0; board_bad<=1; board_crc<='1; hyper<=0;
             desc_n<=0; desc_bad<=1; desc_crc<='1; downloading<=0; armed<=0; profile<=0;
@@ -207,6 +208,9 @@ module cps_slot_disk #(
                 desc_crc<=crc(desc_crc,cat_data);
             end
             if(downloading && !catalog && !rom_wr && !board_bad && !desc_bad) begin
+                // Latch the stock driver alongside its profile. Keep the
+                // board and descriptor comparisons off the live cue path.
+                stock_driver<=!raw_match && device_match && binding==14 ? policy_id : 4'd0;
                 device_mode<=device_match;
                 profile<=raw_match ? 15 : device_match ? binding : match;
                 record_ids<=device_match && binding==14 ? {contract[127:112],contract[95:64]} :

@@ -45,7 +45,7 @@ catch {
 set report48 [file rootname $out]_48mhz.rpt
 foreach_in_collection clk [get_clocks *] {
     set name [get_clock_info -name $clk]
-    if {[string first {general[0].gpll~PLL_OUTPUT_COUNTER|divclk} $name] < 0} {
+    if {$name ne {emu|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}} {
         continue
     }
     puts "sta_detail: 48 MHz destination clock $name"
@@ -55,5 +55,6 @@ foreach_in_collection clk [get_clocks *] {
 if {![file exists $report48]} {
     error "Missing 48 MHz timing report"
 }
+report_timing -hold -npaths 30 -detail full_path -multi_corner -file [file rootname $out]_hold.rpt
 
 project_close
