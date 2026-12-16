@@ -29,7 +29,7 @@ jobs:
           git submodule status modules/fx68k modules/jtdsp16 modules/jteeprom
       - name: Verify generated synthesis source list
         run: |
-          docker run --rm --platform linux/amd64 --network host --entrypoint /bin/bash \
+          docker --config "$RUNNER_TEMP/jtcore-public" run --rm --platform linux/amd64 --network host --entrypoint /bin/bash \
             -v "$PWD":/jtcores \
             jotego/jtcore20@sha256:58a69912d36b33952253c6c7245bf80ada8ae000084a03e6479d46e9e913baec \
             -c 'python3 /jtcores/modules/cpsplus/evolution-z80/check_build_sources.py --root /jtcores --work /jtcores/build-source-check'
@@ -40,7 +40,7 @@ jobs:
         run: |
           cp modules/cpsplus/hdl/cps_slot_weights.hex cores/cps2/hdl/
           extra='-d CPS2_PRG8 -d CPS2_OBJEXT -d CPS2_QSND24 -d JTFRAME_SDRAM_XL -u JTFRAME_SDRAM_LARGE -d CPS2_GFX64 -d CPS2_SCREXT -d CPS2_NATIVE128 -d CPS2_QSND32 -d CPS2_Z80_512 -d CPS2_PRG12 -d CPS2_Z80_1M -d CPS2_UNIFIED -d CPSPLUS_EXTENT -d CPSPLUS_TRK2048 -u JTFRAME_LF_BUFFER'
-          docker run --rm --platform linux/amd64 --network host --entrypoint /bin/bash \
+          docker --config "$RUNNER_TEMP/jtcore-public" run --rm --platform linux/amd64 --network host --entrypoint /bin/bash \
             -e CORE=cps2 -e SKIP_STOCK=1 -e SEED="$SEED" -e TRIALS="$TRIALS" \
             -e JTCORE_EXTRA="$extra" -v "$PWD":/jtcores \
             jotego/jtcore20@sha256:58a69912d36b33952253c6c7245bf80ada8ae000084a03e6479d46e9e913baec \

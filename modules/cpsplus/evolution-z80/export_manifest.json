@@ -3,7 +3,7 @@
   "branch": "shared-soundtrack-slots",
   "bundle_files": {
     ".github/scripts/sta_detail.tcl": "d2b65d83f3bea80fcd35b3dd45192d260d89042c2dbcf0b5cd29816078dbb154",
-    ".github/workflows/build_cores.yml": "6b9263448af539f141265594975e9504fc4d2dba54f97eb641a43927fefa8dc2",
+    ".github/workflows/build_cores.yml": "c6ef1b147cd83a3733adaa27007385ce15e3a36199675116886fb5e7c92a8a20",
     "modules/cpsplus/evolution-z80/.gitattributes": "afa1b2c7bbf51f915df6d4166791d0f51e228eb2660c776ad065211f10822e6e",
     "modules/cpsplus/evolution-z80/MAPPED_PAUSE.md": "4942342862488a17396d221c026fc8ffb51f3b9e7a88edeadf37eb54479132e3",
     "modules/cpsplus/evolution-z80/PROGRAM_WINDOWS.md": "b4b03dec4b8705426edf92296e247e4fa74095c028cd9134c1a455538032eee4",
