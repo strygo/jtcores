@@ -403,7 +403,7 @@ wire [15:0] ln_dout, ln_pxl, ln_data;
 `ifdef CPSPLUS
 // CPS+ arranged-audio DDR client (game <-> jtframe_mr_ddrmux)
 `ifdef CPS2_UNIFIED
-wire [133:0] slot_rx; wire [49:0] slot_tx;
+wire [142:0] slot_rx; wire [54:0] slot_tx;
 wire cpsp_game_hold, cpsp_music_reset, cpsp_music_boot, cpsp_music_indirect;
 wire [31:0] cpsp_music_extent;
 wire cpsp_music_ready;

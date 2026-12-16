@@ -109,8 +109,9 @@ wire        cen16, cen16b, cen12, cen8, cen10b;
 wire        cpu_cen, cpu_cenb;
 wire        turbo, skip_en, video_flip;
 reg         rst_game;
+wire [47:0] catalog_bus; wire [31:0] catalog_q;
 wire slot_probe, slot_port, slot_word, slot_override; wire [4:1] slot_reg; wire [15:0] slot_reply;
-wire [3:0] slot_profile; wire [2:0] slot_cap; wire [7:0] slot_sound; wire slot_gate;
+wire [3:0] slot_profile; wire [16:0] stock_gain; wire [2:0] slot_cap; wire [7:0] slot_sound; wire slot_gate;
 wire slot_hold, slot_replace, slot_mode, slot_start, slot_stop, slot_held, slot_fade;
 wire slot_ack, slot_rd, slot_done;
 wire [15:0] slot_arg, slot_ram;
@@ -396,7 +397,7 @@ wire vol_up   = ~(coin[0] | joystick1[3]);
 wire vol_down = ~(coin[0] | joystick1[2]);
 
 jtcps15_sound u_sound(
-    .slot_replace(slot_replace), .slot_profile(slot_profile),
+    .slot_replace(slot_replace), .stock_gain(stock_gain), .slot_profile(slot_profile),
     .rst        ( qsnd_rst          ),
     .clk48      ( clk48             ),
     .clk96      ( clk               ),
@@ -540,8 +541,9 @@ cps_slot_unit u_slots(
     .rom_wr(ioctl_rom && ioctl_wr), .rom_addr(ioctl_addr), .rom_data(ioctl_dout),
     .ram_cs(main_ram_cs), .ram_ok(main_ram_ok), .ram_addr(ram_addr), .vram_cs(main_vram_cs),
     .dout(main_dout), .ram(main_ram_data), .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg), .override_read(slot_override), .reply(slot_reply),
+    .catalog_bus(catalog_bus),.catalog_q(catalog_q),
     .result(slot_ram), .gate(slot_gate), .sound_data(slot_sound),
-    .profile(slot_profile), .capability(slot_cap),
+    .stock_gain(stock_gain), .profile(slot_profile), .capability(slot_cap),
     .cs(main2qs_cs), .addr(main2qs_addr), .rnw(main_rnw), .dsn(dsn),
     .hold(slot_hold), .replacing(slot_replace),
     .mem_rd(slot_rd), .mem_addr(slot_addr), .finished(slot_done),
@@ -550,7 +552,7 @@ cps_slot_unit u_slots(
     .fade_arg(slot_arg), .row(slot_row)
 );
 cpsplus_top u_cpsplus(
-    .slot_profile(slot_profile), .slot_mode(slot_mode), .slot_start(slot_start), .slot_stop(slot_stop),
+    .catalog_bus(catalog_bus),.catalog_q(catalog_q), .slot_profile(slot_profile), .slot_mode(slot_mode), .slot_start(slot_start), .slot_stop(slot_stop),
     .slot_held(slot_held), .slot_fade(slot_fade), .slot_arg(slot_arg), .slot_row(slot_row),
     .slot_rd(slot_rd), .slot_addr(slot_addr), .slot_done(slot_done),
     .slot_ack(slot_ack), .slot_data(slot_data),

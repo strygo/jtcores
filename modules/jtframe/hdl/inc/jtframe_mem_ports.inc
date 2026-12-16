@@ -64,7 +64,7 @@
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client (MiSTer target only)
 `ifdef CPS2_UNIFIED
-    input [133:0] slot_rx, output [49:0] slot_tx,
+    input [142:0] slot_rx, output [54:0] slot_tx,
     input           cpsp_game_hold,
     input           cpsp_music_reset,
     input           cpsp_music_boot,

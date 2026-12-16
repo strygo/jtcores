@@ -129,7 +129,7 @@ func dump_cfgstr(cfgstr string) {
             fmt.Fprintln(f, "")
         }
     }
-    for k := len(cfgstr); k < 2048; k++ {
+    for k := len(cfgstr); k < 4096; k++ {
         fmt.Fprintf(f, "00 ")
         if k&0xf == 0xf {
             fmt.Fprintln(f, "")

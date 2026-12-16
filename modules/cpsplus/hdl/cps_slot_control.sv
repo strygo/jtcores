@@ -4,34 +4,37 @@ module cps_slot_control(
     input wire clk, reset, paused, finished,
     input wire cs, rnw, input wire [1:0] dsn, input wire [23:1] addr, input wire [7:0] data,
     input wire [12:0] music_policy,
-    input wire streaming, expanded, input wire [3:1] present, input wire [3:0] profile, input wire [3:0] buttons,
+    input wire [3:0] stock_driver, input wire streaming, expanded, input wire [6:1] present, input wire [3:0] profile, input wire [6:0] buttons,
     input wire takeover, bridge_stop, input wire [255:0] ff_play, input wire [2:0] cue_action, input wire [127:0] controls,
     output reg [15:0] cmd, output wire issue, gate, output wire [7:0] sound_data,
     input wire select_key, input wire [1:0] choice,
-    output reg [1:0] active, requested, output reg [1:0] target, output reg [11:0] cue,
+    output reg [2:0] active, requested, output reg [2:0] target, output reg [11:0] cue,
     input wire [127:0] entry, input wire entry_valid, primed,
     output reg [127:0] row, output reg prepare, flush, start, stop,
     output reg route, held, replacing, fade, output reg [15:0] fade_arg
 );
     localparam IDLE=0, LOOK=1, RESOLVE=2, FILL=3;
-    reg [1:0] state, playing_key;
+    reg [1:0] state;
+    reg [2:0] playing_key;
 
     reg [15:0] argument;
     reg last_wr, switching, fading;
-    wire [3:0] mask={present,1'b1};
+    wire [6:0] mask={present,1'b1};
     wire ff=profile==8;
     wire strider=profile==13;
     wire replay=ff || strider;
     wire companion=profile>=9 && profile<=12;
-    wire [3:0] pressed=profile>=8 ? 0 : buttons & mask;
-    wire [1:0] selected=select_key ? choice :
-        pressed[0] ? 0 : pressed[1] ? 1 : pressed[2] ? 2 : 3;
+    wire stock=profile==14;
+    wire [6:0] pressed=profile>=8 && !stock ? 0 : buttons & mask;
+    wire [2:0] selected=select_key ? {1'b0,choice} :
+        pressed[0] ? 0 : pressed[1] ? 1 : pressed[2] ? 2 : pressed[3] ? 3 :
+        pressed[4] ? 4 : pressed[5] ? 5 : 6;
     // The Strider game owns native suppression. It commits its separate
     // record at 619c37, leaving the normal QSound handshake untouched.
     wire bus=cs && !rnw && !dsn[0] && addr[23:5]==(strider ? 19'h30ce1 : 19'h30c00);
     wire hs=bus && dsn[1] && addr[4:1]==(strider ? 11 : 15) && data==0;
     assign issue=hs && !last_wr;
-    wire fighter=profile>=1 && profile<=7;
+    wire fighter=stock || (profile>=1 && profile<=7);
     wire old_native, old_optional, old_fallback, old_alias;
     wire [7:0] old_canonical;
     wire packed_rules=music_policy[12] && streaming && fighter && |present;
@@ -41,7 +44,9 @@ module cps_slot_control(
     wire alias_cue=packed_rules ? music_policy[8] : old_alias;
     wire [7:0] canonical=packed_rules ? music_policy[7:0] : old_canonical;
     wire [3:0] driver_verb;
-    cps_slot_routes driver(.profile(profile),.code(cmd),.recording(8'd0),.expanded(expanded),
+    wire [3:0] control_map=!stock ? profile : stock_driver==9 ? 3 :
+        stock_driver==10 ? 6 : stock_driver;
+    cps_slot_routes driver(.profile(control_map),.code(cmd),.recording(8'd0),.expanded(expanded),
         .native_song(old_native),.optional_song(old_optional),.fallback(old_fallback),
         .alias_hit(old_alias),.canonical(old_canonical),.verb(driver_verb),.allowed(),.stop_ok());
     // A missing extension cannot displace a running song. A native song
@@ -58,6 +63,8 @@ module cps_slot_control(
     integer n;
     always @* begin
         verb={12'd0,driver_verb};
+        if(stock && stock_driver==12)
+            verb=cmd==16'hff00 ? 2 : cmd==16'hff07 ? 4 : 0;
         if(companion && streaming && present[1] && cmd>=16'hff00)
             for(n=0;n<4;n=n+1)
                 if(cmd==controls[n*32+:16]) verb=controls[n*32+16+:16];
@@ -73,7 +80,7 @@ module cps_slot_control(
     wire pause_now=issue && (use_map ? verb==15 : cmd==(strider ? 16'hf2 : 16'hff0e));
     wire resume_now=issue && (use_map ? verb==7 : cmd==(strider ? 16'hf3 : 16'hff0f));
     wire fade_now=issue && (use_map ? verb==4 : (strider && cmd==16'hfc) ||
-                          (profile>=11 && (cmd==16'hff07 || cmd==16'hff06)));
+                          (!stock && profile>=11 && (cmd==16'hff07 || cmd==16'hff06)));
     // During a confirmed FFEX native-to-CD replay the board receives its
     // own FF05 in the existing post slot. The observer still sees the cue.
     assign sound_data=bridge_stop && bus && addr[4:1]==0 && data==1 ? 8'hff :
@@ -103,8 +110,8 @@ module cps_slot_control(
                 default: ;
             endcase
             if(!mask[active]) active<=0;
-            if(companion) begin requested<={1'b0,present[1]}; active<={1'b0,present[1]}; end
-            if(replay && select_key) active<=choice;
+            if(companion) begin requested<={2'b0,present[1]}; active<={2'b0,present[1]}; end
+            if(replay && select_key) active<={1'b0,choice};
             if(!mask[requested]) requested<=mask[active] ? active : 0;
             if((select_key || |pressed) && mask[selected]) requested<=selected;
             if(pause_now) held<=1;
@@ -118,7 +125,7 @@ module cps_slot_control(
                 if(play || halt || lost) held<=0;
                 if(play) begin
                     cue<=alias_cue ? {4'd0,canonical} : cmd[11:0];
-                    target<=profile>=8 ? 1 : mask[requested] ? requested : 0;
+                    target<=profile>=8 && !stock ? 1 : mask[requested] ? requested : 0;
                     if(replay && takeover) begin active<=1; requested<=1; end
                     // A Classic alias selects native playback. Retain the cue
                     // for a future switch without re-starting the recording.
@@ -129,7 +136,7 @@ module cps_slot_control(
                 // target zero invalidates only the incoming lane.
                 state<=IDLE; prepare<=1; target<=0;
             end else if(!paused && !held && !pause_now) case(state)
-                IDLE: if(profile<8 && requested!=active && mask[requested]) begin
+                IDLE: if((profile<8 || stock) && requested!=active && mask[requested]) begin
                     if(cue==0 || fading || (replacing && row[119:96]==0))
                         active<=requested;
                     else begin

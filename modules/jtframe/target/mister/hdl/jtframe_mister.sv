@@ -123,7 +123,7 @@ module jtframe_mister #(parameter
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client (game side)
 `ifdef CPS2_UNIFIED
-    output [133:0] slot_rx, input [49:0] slot_tx,
+    output [142:0] slot_rx, input [54:0] slot_tx,
     output          cpsp_game_hold,
     output          cpsp_music_reset,
     output          cpsp_music_boot,
@@ -422,13 +422,13 @@ wire [15:0] status_menumask; // a high value hides the menu item
 wire        vertical;
 
 assign status_menumask[15:7] = slot_tx[8:0],
-       status_menumask[6]    = ~lightgun_en, // sinden lightgun borders
+       status_menumask[6]    = slot_tx[54], // sinden lightgun borders
        status_menumask[5]    = crop_ok, // video crop options
 `ifdef JTFRAME_ROTATE       // extra rotate options for vertical games
        status_menumask[4]    = ~vertical,  // shown for vertical games
        status_menumask[1]    = 1,   // hidden
 `else
-       status_menumask[4]    = 1,   // hidden
+       status_menumask[4]    = slot_tx[53],   // hidden
        status_menumask[1]    = ~vertical,  // shown for vertical games
 `endif
        status_menumask[3]    =~video_rotated, // scan FX options do not work with rotated video (except HQ2x)
@@ -557,16 +557,16 @@ assign joystick2 = joyusb_2;
 `endif
 
 wire [127:0] full_status;
-wire [3:0] disk_mount, disk_ack;
+wire [6:0] disk_mount, disk_ack;
 wire [63:0] disk_size;
 wire [13:0] disk_addr;
 wire disk_wr;
 wire [7:0] disk_data;
 assign status=full_status[63:0];
 assign slot_rx={hps_download && hps_index[7:0]==8'd6,hps_wr,hps_addr,hps_dout,
-                disk_mount[3:1],disk_size,disk_ack[3:1],disk_wr,disk_addr,disk_data,full_status[67:64]};
+                disk_mount[6:1],disk_size,disk_ack[6:1],disk_wr,disk_addr,disk_data,full_status[70:64]};
 hps_io #(
-    .VDNUM(4),.STRLEN(2048),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
+    .VDNUM(7),.STRLEN(4096),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
 ) u_hps_io
 (
     .clk_sys         ( clk_rom        ),
@@ -601,9 +601,9 @@ hps_io #(
     // NVRAM support
     .ioctl_rd(),
     // Read-only image slots. Cartridge-save builds are outside this profile.
-    .sd_lba('{32'd0,slot_tx[46:15],slot_tx[46:15],slot_tx[46:15]}),
-    .sd_blk_cnt('{6'd0,slot_tx[14:9],slot_tx[14:9],slot_tx[14:9]}),
-    .sd_rd({slot_tx[49:47],1'b0}), .sd_wr(4'd0), .sd_ack(disk_ack),
+    .sd_lba('{32'd0,slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15]}),
+    .sd_blk_cnt('{6'd0,slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9]}),
+    .sd_rd({slot_tx[52:47],1'b0}), .sd_wr(7'd0), .sd_ack(disk_ack),
     .sd_buff_addr(disk_addr), .sd_buff_dout(disk_data), .sd_buff_wr(disk_wr),
     .sd_buff_din('{default:8'b0}), .img_mounted(disk_mount), .img_size(disk_size),
     `ifdef JTFRAME_SAVEGAME

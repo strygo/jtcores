@@ -42,11 +42,11 @@ endmodule
 module cps_device_binding(
     input wire [31:0] layout64, layout128, sound_sum, board_sum,
     input wire [26:0] board_n, input wire [127:0] contract,
-    output wire extended, output reg [3:0] binding, policy_id, output reg [31:0] routes
+    output wire extended, output reg [3:0] binding, policy_id, output reg [31:0] routes, output reg [16:0] stock_gain
 );
     assign extended=layout128==32'h3bb90bc3 || layout128==32'h62f9cb14 || layout128==32'h7df8519d || layout128==32'h991698b9 || layout128==32'hbbd4da9a || layout128==32'hc707cf76;
     always @* begin
-        binding=0; policy_id=0; routes=0;
+        binding=0; policy_id=0; routes=0; stock_gain=0;
         if(board_n==27'd46407744 && layout64==32'h9126fbe6 && sound_sum==32'hf4b0729e &&
            contract==128'h0000010000030801000301044d535043) begin binding=4'd1; policy_id=4'd8; routes=32'h00000000; end
         if(board_n==27'd46407744 && layout64==32'h9126fbe6 && sound_sum==32'hfb0426ce &&
@@ -99,5 +99,63 @@ module cps_device_binding(
            contract==128'h000001000000000e01010b044d535043) begin binding=4'd11; policy_id=4'd0; routes=32'hb22d5c43; end
         if(board_n==27'd97525888 && layout128==32'h7df8519d && sound_sum==32'hcb239534 &&
            contract==128'h000001000000000f01010c044d535043) begin binding=4'd12; policy_id=4'd0; routes=32'h5e257d1e; end
+        if(board_n==27'd46407744 && layout64==32'h74f8b9bc && sound_sum==32'h27a7d7c8 && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00b03; end
+        if(board_n==27'd46407744 && layout64==32'h74f8b9bc && sound_sum==32'h27a7d7c8 && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00b03; end
+        if(board_n==27'd46407744 && layout64==32'ha4ba4aec && sound_sum==32'h27a7d7c8 && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00b03; end
+        if(board_n==27'd46407744 && layout64==32'ha4ba4aec && sound_sum==32'h27a7d7c8 && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00b03; end
+        if(board_n==27'd46407744 && layout64==32'h9126fbe6 && sound_sum==32'h27a7d7c8 && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00b03; end
+        if(board_n==27'd46407744 && layout64==32'h9126fbe6 && sound_sum==32'h27a7d7c8 && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00b03; end
+        if(board_n==27'd32776256 && layout64==32'h6656c189 && sound_sum==32'hd675a294 && contract==128'h000001000000000700010e044d535043) begin binding=14; policy_id=4'd6; stock_gain=17'h00b03; end
+        if(board_n==27'd28581952 && layout64==32'h329c26a6 && sound_sum==32'h5d18eb4c && contract==128'h000001000000050400020e044d535043) begin binding=14; policy_id=4'd2; stock_gain=17'h00b03; end
+        if(board_n==27'd23339072 && layout64==32'h3eb7895e && sound_sum==32'h8b2e7cc8 && contract==128'h000001000000000600010e044d535043) begin binding=14; policy_id=4'd5; stock_gain=17'h00b00; end
+        if(board_n==27'd28581952 && layout64==32'h0f6ac411 && sound_sum==32'h5d18eb4c && contract==128'h000001000000050400020e044d535043) begin binding=14; policy_id=4'd2; stock_gain=17'h00b03; end
+        if(board_n==27'd28581952 && layout64==32'h51152177 && sound_sum==32'h5d18eb4c && contract==128'h000001000000000700010e044d535043) begin binding=14; policy_id=4'd10; stock_gain=17'h00b03; end
+        if(board_n==27'd28581952 && layout64==32'h34538546 && sound_sum==32'h5d18eb4c && contract==128'h000001000000000700010e044d535043) begin binding=14; policy_id=4'd10; stock_gain=17'h00b03; end
+        if(board_n==27'd32776256 && layout64==32'h031065b8 && sound_sum==32'hd675a294 && contract==128'h000001000000000700010e044d535043) begin binding=14; policy_id=4'd6; stock_gain=17'h00b03; end
+        if(board_n==27'd28581952 && layout64==32'h3d4a67d1 && sound_sum==32'h5d18eb4c && contract==128'h000001000000050400020e044d535043) begin binding=14; policy_id=4'd2; stock_gain=17'h00b03; end
+        if(board_n==27'd23339072 && layout64==32'h09c1bcb0 && sound_sum==32'h8b2e7cc8 && contract==128'h000001000000000600010e044d535043) begin binding=14; policy_id=4'd5; stock_gain=17'h00b00; end
+        if(board_n==27'd23339072 && layout64==32'h163a956b && sound_sum==32'h8b2e7cc8 && contract==128'h000001000000000600010e044d535043) begin binding=14; policy_id=4'd5; stock_gain=17'h00b00; end
+        if(board_n==27'd18096192 && layout64==32'h6b0aed08 && sound_sum==32'h285dc46b && contract==128'h000001000000002300010e044d535043) begin binding=14; policy_id=4'd12; stock_gain=17'h12009; end
+        if(board_n==27'd18096192 && layout64==32'h5798c2f8 && sound_sum==32'h285dc46b && contract==128'h000001000000002300010e044d535043) begin binding=14; policy_id=4'd12; stock_gain=17'h12009; end
+        if(board_n==27'd18096192 && layout64==32'hd6da2a24 && sound_sum==32'h285dc46b && contract==128'h000001000000002300010e044d535043) begin binding=14; policy_id=4'd12; stock_gain=17'h12009; end
+        if(board_n==27'd19537984 && layout64==32'h9e0286fe && sound_sum==32'heb247e8c && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd9; stock_gain=17'h00ad1; end
+        if(board_n==27'd19537984 && layout64==32'h9e0286fe && sound_sum==32'heb247e8c && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd9; stock_gain=17'h00ad1; end
+        if(board_n==27'd19537984 && layout64==32'h7d10db03 && sound_sum==32'heb247e8c && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd9; stock_gain=17'h00ad1; end
+        if(board_n==27'd19537984 && layout64==32'h7d10db03 && sound_sum==32'heb247e8c && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd9; stock_gain=17'h00ad1; end
+        if(board_n==27'd24911936 && layout64==32'hf25b9f4f && sound_sum==32'h400f5fab && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00ad8; end
+        if(board_n==27'd24911936 && layout64==32'hf25b9f4f && sound_sum==32'h400f5fab && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00ad8; end
+        if(board_n==27'd24911936 && layout64==32'h25492382 && sound_sum==32'h400f5fab && contract==128'h03000100012a292401050e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00ad8; end
+        if(board_n==27'd24911936 && layout64==32'h25492382 && sound_sum==32'h400f5fab && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00ad8; end
+        if(board_n==27'd24911936 && layout64==32'hc4921a49 && sound_sum==32'h400f5fab && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00ad8; end
+        if(board_n==27'd24911936 && layout64==32'hc4921a49 && sound_sum==32'h400f5fab && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00ad8; end
+        if(board_n==27'd19537984 && layout64==32'heefb095c && sound_sum==32'heb247e8c && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd9; stock_gain=17'h00ad1; end
+        if(board_n==27'd19537984 && layout64==32'heefb095c && sound_sum==32'heb247e8c && contract==128'h2c2b01002827262502060e044d535043) begin binding=14; policy_id=4'd9; stock_gain=17'h00ad1; end
+        if(board_n==27'd24911936 && layout64==32'h25492382 && sound_sum==32'h400f5fab && contract==128'h03080100012a292401060e044d535043) begin binding=14; policy_id=4'd3; stock_gain=17'h00ad8; end
+    end
+endmodule
+module cps_stock_media(input wire [7:0] id,
+    output reg [31:0] actions, output reg [2:0] mode);
+    always @* begin
+        actions=0; mode=0;
+        case(id)
+            8'd6: begin actions=32'hae29e176; mode=3'd0; end
+            8'd4: begin actions=32'h53862a29; mode=3'd0; end
+            8'd5: begin actions=32'hacf8f885; mode=3'd0; end
+            8'd7: begin actions=32'h777d7fc8; mode=3'd0; end
+            8'd35: begin actions=32'h189587ff; mode=3'd4; end
+            8'd36: begin actions=32'h69571a41; mode=3'd1; end
+            8'd1: begin actions=32'hbaf09b99; mode=3'd0; end
+            8'd3: begin actions=32'hbaf09b99; mode=3'd0; end
+            8'd37: begin actions=32'h46339906; mode=3'd1; end
+            8'd38: begin actions=32'h513380b9; mode=3'd3; end
+            8'd39: begin actions=32'hd4f1cd4e; mode=3'd2; end
+            8'd40: begin actions=32'hd4f1cd4e; mode=3'd2; end
+            8'd41: begin actions=32'h1e9cdbb8; mode=3'd1; end
+            8'd42: begin actions=32'h171db9d6; mode=3'd0; end
+            8'd43: begin actions=32'hf6afa19f; mode=3'd2; end
+            8'd44: begin actions=32'hf6afa19f; mode=3'd2; end
+            8'd8: begin actions=32'h698188f7; mode=3'd0; end
+            default: ;
+        endcase
     end
 endmodule
