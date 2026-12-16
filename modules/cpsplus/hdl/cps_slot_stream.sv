@@ -3,11 +3,11 @@
 module cps_slot_stream #(
     // Early boards supply a qualified command policy at their integration
     // boundary. The default CPS-2 build cannot opt in by mounting a file.
-    parameter EARLY = 0
+    parameter EARLY = 0, parameter PAGED = 0
 ) (
     input wire clk, armed, begin_page, beat, commit,
     input wire [3:0] ordinal, profile,
-    input wire [1:0] owner, input wire [7:0] wanted,
+    input wire [(PAGED ? 2 : 1):0] owner, input wire [7:0] wanted,
     input wire [27:0] size, input wire [12:0] pool_base, raw_rows,
     input wire [13:0] addr, input wire [7:0] data, input wire [31:0] digest,
     output wire [3:0] page, output wire last, invalid,
@@ -20,6 +20,9 @@ module cps_slot_stream #(
     reg [3:0] first, audio, pages;
     reg [13:0] used;
     reg rejected;
+    wire stock=!EARLY && profile==14;
+    wire pcm=stock && wanted==35;
+    wire tagged_adx=stock && wanted==38;
     wire latch=EARLY && profile==13;
     wire early=latch || (EARLY && profile==14);
     reg [24:0] tail;
@@ -52,12 +55,12 @@ module cps_slot_stream #(
     end
     wire [12:0] item={part,addr[13:4]};
     wire direct=item<rows;
-    wire [12:0] slot_offset=(profile<=2 || early || (raw && rows==256)) ? {3'b0,owner-2'd1,8'b0} : 0;
+    wire [12:0] slot_offset=(profile<=2 || early || stock || (raw && rows==256)) ? {2'b0,3'(owner)-3'd1,8'b0} : 0;
     assign page=ordinal==0 ? 0 : first+{1'b0,requested};
     assign last=!header && {1'b0,part}+4'd1==pages;
     assign invalid=rejected || (!header && ~digest!=page_crc);
     assign bias={origin[12:0],2'b0}-{11'd0,audio};
-    assign write=beat && !header && &addr[3:0] && {1'b0,item}<limit;
+    assign write=beat && !header && &addr[3:0] && {1'b0,item}<limit && (!PAGED || direct);
     assign dest=direct ? 13'd8+slot_offset+item : origin[12:0]+item-rows;
 
     // Validate one 24-bit offset every four bytes. 64 is 1 modulo 9.
@@ -84,19 +87,20 @@ module cps_slot_stream #(
     wire empty=row[31:0]==0;
     // Empty automatic rows may independently stop or suppress. The board
     // binding verifies every action, including the untouched native rows.
-    wire automatic_board=supplement || voices;
+    wire automatic_board=supplement || voices || stock;
     wire strider_bad=STRIDER_PLAY[item[7:0]] ? empty :
                      !empty || row[121:120]!={2{strider_stop}};
     wire malformed=empty ? (|row[119:32] || |row[127:122] ||
         (!raw && !early && !automatic_board && ((row[121] && !stop_ok) || (row[120] && !(profile==8 || stop_ok))))) :
         (|row[31:28] || |row[5:0] || row[27:14] < {10'd0,audio} ||
+         (stock && (row[125] || ((pcm || tagged_adx)!=(row[123:122]==3)) || (pcm && row[124]))) ||
          finish>{1'b0,size} || length==0 || row[63] || row[95] || row[121] || (!raw && !early && !row[120]) ||
          (!row[125] && (length[1] || lo[1] || hi[1])) ||
          (hi==0 ? (lo!=0 || |row[127:126]) : (lo>=hi || hi>length)) ||
          (row[124] && (row[125] || &tail || {1'b0,hi}+tail>{1'b0,length} ||
                        {1'b0,lo}+tail>={1'b0,hi})));
     always @(posedge clk) begin
-        if(!armed) used<=0;
+        if(!armed || PAGED) used<=0;
         else if(commit) used<=used+{1'b0,groups};
         check_align<=0;
         if(begin_page) rejected<=0;
@@ -115,11 +119,12 @@ module cps_slot_stream #(
                     297: begin
                         tail<=25'd8100;
                         if(raw && row[127:112]!=7200) tail<=25'h1ffffff;
-                        if(early) case(row[127:112])
+                        if(early || stock) case(row[127:112])
                             0: tail<=25'h1ffffff;
                             7200: tail<=25'd8100;
                             44096: tail<=25'd49608;
                             48000: tail<=25'd54000;
+                            49696: if(stock) tail<=25'd55908; else rejected<=1;
                             default: rejected<=1;
                         endcase
                     end
@@ -128,11 +133,12 @@ module cps_slot_stream #(
                         pages<=row[59:56]-row[51:48];
                         if(row[31:0]!=32'h33535043 || row[39:32]!=wanted ||
                            (early && (latch ? (wanted<16 || wanted>32 || wanted==25) : wanted!=25)) ||
-                           (raw ? |row[47:41] : row[47:40]!={7'b0,voices || supplement}) || row[55:48]<(latch ? 1 : 2) || row[55:48]>6 ||
+                           (raw ? |row[47:41] : row[47:40]!={7'b0,voices || supplement}) || row[55:48]<(latch || (stock && wanted==42) ? 1 : 2) || row[55:48]>6 ||
                            row[63:56]<=row[55:48] || row[63:56]>row[55:48]+8 ||
                            row[95:64]!={19'd0,rows} || row[127:96]!={4'b0,size})
                             rejected<=1;
                     end
+                    391: if(stock && row[127:64]!=(pcm ? 64'd1 : tagged_adx ? 64'd2 : 64'd0)) rejected<=1;
                     392: header_crc<=~digest;
                     395: if(header_crc!=row[127:96] || {10'b0,audio,14'b0}>=size ||
                             origin+{1'b0,groups}>8192 ||
@@ -144,7 +150,7 @@ module cps_slot_stream #(
                 if(&addr[1:0] && |addr[3:2]) begin
                     folded<={2'b0,field[5:0]}+{2'b0,field[11:6]}+
                             {2'b0,field[17:12]}+{2'b0,field[23:18]};
-                    check_align<=1;
+                    check_align<=!pcm;
                     if(field[0]) rejected<=1;
                 end
                 if(&addr[3:0] && (malformed || (!raw && !early && (strider ? strider_bad :
@@ -166,6 +172,7 @@ module cps_slot_map(
     output reg [255:0] ff_play, ff_loops,
     output reg [127:0] controls, output wire [31:0] route_sum
 );
+    wire stock=profile==14;
     wire companion=profile>=9 && profile<=12;
     wire wide=profile==9 || profile==10;
     wire [2:0] action={value[121], |value[31:0], value[120]};
@@ -202,9 +209,9 @@ module cps_slot_map(
             ff_play[index]<=high;
             ff_loops[index]<=low;
         end
-        route_pending<=companion && table_wr && dest>=8 && dest<(wide ? 3592 : 264);
+        route_pending<=(stock || companion) && table_wr && dest>=8 && dest<(stock ? 1544 : wide ? 3592 : 264);
         if(table_wr) staged<=action;
-        if(companion && header_wr && addr>=140 && addr<184) begin
+        if((stock || companion) && header_wr && addr>=140 && addr<(stock ? 298 : 184)) begin
             checksum<=step(addr==140 ? 32'hffffffff : checksum,data);
             if(addr>=168) controls<={data,controls[127:8]};
         end else if(route_pending) checksum<=step(checksum,{5'd0,staged});
@@ -215,7 +222,7 @@ endmodule
 // already passing through. Capture only once, after a complete admission.
 // Every other disk must independently satisfy the same board fingerprint.
 module cps_pack_policy(
-    input wire clk, clear, header_wr, commit,
+    input wire clk, clear, header_wr, commit, strict,
     input wire [3:0] id, input wire [13:0] addr, input wire [7:0] data,
     input wire [15:0] cmd,
     output wire invalid, output wire [12:0] music_policy
@@ -239,7 +246,7 @@ module cps_pack_policy(
                 step=(step>>1) ^ (step[0] ? 32'hedb88320 : 32'b0);
         end
     endfunction
-    assign invalid=enabled && (malformed ||
+    assign invalid=enabled && (malformed || (strict && version!=2) ||
                    (version!=0 && (length==0 || ~body!=expected)) ||
                    (version==1 && length>3572) ||
                    (version==2 && (length>1524 || ~record_sum!=approved || approved==0)));
@@ -388,7 +395,10 @@ module cps_policy_fingerprint(input wire [3:0] id, output reg [31:0] approved);
         4'd6: approved=32'h0a9d8e52;
         4'd7: approved=32'h9b291e8a;
         4'd8: approved=32'h9e638056;
+        4'd9: approved=32'hb4b6a200;
+        4'd10: approved=32'h60d05c71;
         4'd11: approved=32'ha57d3b64;
+        4'd12: approved=32'he80dca5f;
         default: approved=0;
     endcase
 endmodule
