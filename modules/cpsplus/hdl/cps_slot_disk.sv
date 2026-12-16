@@ -11,7 +11,7 @@ module cps_slot_disk #(
     output reg [6:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
     output wire hold, output reg [6:1] present, output wire dynamic_mode, streaming,
     output wire [47:0] catalog_bus, input wire [31:0] catalog_q,
-    output wire [1:0] page_group, output wire [16:0] stock_gain, output reg [3:0] stock_driver,
+    output wire [1:0] page_group, output reg [16:0] stock_gain, output reg [3:0] stock_driver,
     output reg [3:0] profile, output reg device_mode,
     output wire raw, locked, output wire [15:0] domain,
     output wire [12:0] music_policy,
@@ -60,11 +60,24 @@ module cps_slot_disk #(
     assign expanded=device_mode && extended;
     reg [63:0] identity;
     reg [127:0] contract;
-    wire [3:0] binding, policy_id;
-    wire [31:0] approved_routes, route_sum;
+    wire [3:0] decoded_binding, decoded_policy;
+    wire [31:0] decoded_routes, route_sum;
+    wire [16:0] decoded_gain;
+    reg [3:0] binding, policy_id;
+    reg [31:0] approved_routes;
     cps_device_binding device(.layout64(layout64),.layout128(layout128),
         .sound_sum(~sound_crc),.board_sum(~board_crc),.board_n(board_n),
-        .contract(contract),.extended(extended),.binding(binding),.policy_id(policy_id),.routes(approved_routes),.stock_gain(stock_gain));
+        .contract(contract),.extended(extended),.binding(decoded_binding),.policy_id(decoded_policy),
+        .routes(decoded_routes),.stock_gain(decoded_gain));
+    // The 16-byte contract precedes eight bytes of identity. Decode it
+    // while the identity arrives. Never admit a result sampled before
+    // the last board write. Check the full identity at catalog close.
+    always @(posedge clk) begin
+        binding<=reset || rom_wr ? 4'd0 : decoded_binding;
+        policy_id<=decoded_policy;
+        approved_routes<=decoded_routes;
+        stock_gain<=decoded_gain;
+    end
     wire stock=profile==14;
     assign page_group=stock ? contract[57:56] : 0;
     wire [26:0] sound_base={1'b0,sound_start,10'b0}+(extended ? 27'd128 : 27'd64);
@@ -124,6 +137,9 @@ module cps_slot_disk #(
     // One write port for the catalog and one synchronous read port shared
     // by cue lookup and the disk CRC. Keep the short final group separately.
     reg [127:0] pool[0:5119];
+    reg write_pending;
+    reg [12:0] write_address;
+    reg [127:0] write_data;
     reg [119:0] shift;
     reg [127:0] partial;
     reg [14:0] partial_word;
@@ -159,7 +175,13 @@ module cps_slot_disk #(
             if(addr==342) first[owner]<=data[3:0];
             if(addr==343) audio[owner]<=data[3:0];
         end
-        if(pool_write) pool[pool_addr]<=pool_data;
+        // Stage the complete write, including the bank address, before
+        // driving the RAM array. The last beat drains during VERIFY or
+        // earlier, before a page can be committed and read.
+        write_pending<=pool_write && !reset && !fresh;
+        write_address<=pool_addr;
+        write_data<=pool_data;
+        if(write_pending) pool[write_address]<=write_data;
         if(armed && streaming && !booted) begin
             if(arrivals[1]) sizes[1]<=size[27:0];
             if(arrivals[2]) sizes[2]<=size[27:0];
@@ -326,7 +348,8 @@ module cps_slot_disk #(
         .invalid(meta_bad),.bias(),.write(stream_wr),.dest(stream_dest),.row(stream_row));
     wire legacy_write=catalog && cat_wr && &cat_addr[3:0] && cat_addr<81920;
     wire pool_write=legacy_write || stream_wr || (beat && refill && &addr[3:0]);
-    wire [12:0] pool_addr=refill ? {3'b100,addr[13:4]} : stream_wr ? dest-13'd8 : dest;
+    wire [12:0] pool_addr=refill ? {3'b100,addr[13:4]} :
+                          catalog ? cat_addr[16:4] : stream_dest-13'd8;
     wire [127:0] pool_data=refill ? {data,shift} : value;
     wire upper_write=catalog && cat_wr && &cat_addr[1:0] && cat_addr>=81920 && cat_addr<131072;
     reg [14:0] crc_word;
