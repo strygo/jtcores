@@ -2,6 +2,7 @@
   "base_revision": "8e73fb10ef1cb8a539ec94db2a0f68ef89eb689c",
   "branch": "shared-soundtrack-slots",
   "bundle_files": {
+    ".github/scripts/sta_detail.tcl": "edb4d0169430099c2eabb7044f96118e3eabc8120e5d69b2de42f1c37f4f569b",
     ".github/workflows/build_cores.yml": "6b9263448af539f141265594975e9504fc4d2dba54f97eb641a43927fefa8dc2",
     "modules/cpsplus/evolution-z80/.gitattributes": "afa1b2c7bbf51f915df6d4166791d0f51e228eb2660c776ad065211f10822e6e",
     "modules/cpsplus/evolution-z80/MAPPED_PAUSE.md": "4942342862488a17396d221c026fc8ffb51f3b9e7a88edeadf37eb54479132e3",
@@ -39,7 +40,7 @@
     "modules/cpsplus/evolution-z80/patches/0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "modules/cpsplus/evolution-z80/patches/0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "modules/cpsplus/evolution-z80/patches/0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "c789e9f17132464138366fa22330fc90d45e455145f2c487773dc685ba2b0f33",
+    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "364f5931ab0d10dc4c7d3bf7237a9d484b0df32fba8298ae6dcf5170c8ecaff3",
     "modules/cpsplus/evolution-z80/preflight_validation.json": "61417bc81dcac4e91b9689391cca2700ba21027755b3b9fe350d21d4c1c33ef4",
     "modules/cpsplus/evolution-z80/source.json": "39beadd20463fe14c4809497a65b507efec8f53a5a578158f90b7c6b2f16c08a",
     "modules/cpsplus/evolution-z80/unified_validation.json": "65229b3ed07c323b1c6531c099fd422d5aeeb5a608a2c088fd3c718c4df8a45c",
@@ -81,7 +82,7 @@
     "0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "0024-shared-soundtrack-slots.patch": "c789e9f17132464138366fa22330fc90d45e455145f2c487773dc685ba2b0f33"
+    "0024-shared-soundtrack-slots.patch": "364f5931ab0d10dc4c7d3bf7237a9d484b0df32fba8298ae6dcf5170c8ecaff3"
   },
   "private_use": "Experimental Shared CPS-2 slots. No public release or shared core update.",
   "program_mib_supported": [
@@ -109,7 +110,7 @@
     "modules/cpsplus/hdl/cps_slot_cache.sv": "1f33fc7c3cca443876525595d7017623593ad4c940f1e88226b2ba09d9a85e98",
     "modules/cpsplus/hdl/cps_slot_control.sv": "9c9df6a554b3bb9c4ea444a9acd799d454976b8af625460ae60ae23d752aecd6",
     "modules/cpsplus/hdl/cps_slot_direct.sv": "c625aa096f2793303ced5ab0025a94a1e1db02366f5ba2b28d99cce913ec7bfe",
-    "modules/cpsplus/hdl/cps_slot_disk.sv": "342322a71e4787fd5ddfcafae03c830014d1a0ec940d4cec842c58be20026018",
+    "modules/cpsplus/hdl/cps_slot_disk.sv": "6eb3ecc0086fa85e397cca13f0df7b32bfe43a363b1bea4ac4c674a294f7c3c4",
     "modules/cpsplus/hdl/cps_slot_menu.sv": "5ec05d853104f59e52b184cfc39a5d932938d83ab3a0f3d67eaa1e04e75c493d",
     "modules/cpsplus/hdl/cps_slot_player.sv": "9a6d69f28ca75428db3e6486822ad6de28820f6fbeb27611e800d2de8e91919d",
     "modules/cpsplus/hdl/cps_slot_position.sv": "940107b71546e889cadfdac56b5b68d398197b60def048f4ab38d79fa3db4d96",

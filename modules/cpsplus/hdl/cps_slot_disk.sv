@@ -218,8 +218,9 @@ module cps_slot_disk #(
 
     // One transaction at a time. A lost ACK poisons the bus until reconfiguration.
     // The host does not tag replies, so a local timeout cannot authorize reuse.
-    localparam IDLE=0, WAIT_ACK=1, RECEIVE=2, TAIL=3, CHECK=4, POISON=5, ISSUE=6;
-    reg [2:0] state;
+    localparam IDLE=0, WAIT_ACK=1, RECEIVE=2, TAIL=3, CHECK=4, POISON=5, ISSUE=6,
+               ADDRESS=7, VERIFY=8;
+    reg [3:0] state;
     reg [6:1] seen, usable, candidates;
     reg [27:0] boot_ticks;
     reg [25:0] read_ticks;
@@ -229,14 +230,17 @@ module cps_slot_disk #(
     // and fetch a 16 KiB checksum page on a miss. Audio never sees the
     // refill data. Both addresses include the directory before the CRCs.
     reg [3:0] first[1:6], audio[1:6];
-    reg [31:0] marks[0:63];
+    reg [14:0] crc_offset;
+    reg [13:0] transfer;
+    reg [14:0] useful;
     reg cached, refill;
     reg [5:0] tag;
     wire [12:0] rows=raw ? raw_rows : profile==9 || profile==10 ? 3584 : profile==8 ? 512 : 256;
-    wire [14:0] crc_offset={rows,2'b0}+{1'b0,number}-{11'd0,audio[owner]};
+    wire [27:0] extent=sizes[owner];
+    wire [14:0] next_offset={rows,2'b0}+{1'b0,number}-{11'd0,audio[owner]};
     wire [5:0] key={owner,crc_offset[14:12]};
-    wire miss=streaming && (!cached || tag!=key);
-    wire [13:0] transfer=refill ? {10'd0,first[owner]}+{11'd0,crc_offset[14:12]} : number;
+    wire miss=!probing && streaming && (!cached || tag!=key);
+    wire [13:0] index_page={10'd0,first[owner]}+{11'd0,crc_offset[14:12]};
     reg [3:0] pass[1:6];
     wire [1:0] final_probe=profile==9 ? 2'd3 : profile==10 ? 2'd2 : 2'd1;
     reg [14:0] received;
@@ -246,8 +250,9 @@ module cps_slot_disk #(
     wire [6:1] todo=wanted & seen & usable & ~candidates;
     wire [2:0] probe=streaming && todo[owner] && pass[owner]!=0 ? owner : todo[1] ? 1 : todo[2] ? 2 :
         todo[3] ? 3 : todo[4] ? 4 : todo[5] ? 5 : 6;
-    wire [27:0] remaining=sizes[owner]-{transfer,14'b0};
-    wire [14:0] useful=remaining>=16384 ? 15'd16384 : remaining[14:0];
+    // A refill is always a complete metadata page. Only the last audio
+    // page can be short. Latch the transfer before asserting its request.
+    wire [14:0] page_bytes=number==extent[27:14] ? {1'b0,extent[13:0]} : 15'd16384;
     wire [14:0] rounded=(useful+15'd255) & 15'h7f00;
     wire [14:0] check_index=streaming ? {3'b100,crc_offset[11:0]} :
                              {1'b0,number} + (owner==1 ? 15'd0 :
@@ -271,8 +276,35 @@ module cps_slot_disk #(
     wire bad_policy;
     wire wrong_routes=(automatic_board || stock) && meta_last &&
                       (expected_routes==0 || route_sum!=expected_routes);
-    wire reject=bad || received!=rounded || !usable[owner] ||
-        (probing && streaming ? (meta_bad || wrong_routes || (number==0 && bad_policy)) : ~digest!=(refill ? marks[key] : expected));
+    // The address is stable throughout a transfer. Pipeline the lookup
+    // during the SD read, independently of the final digest and decision.
+    // Six banks of eight words avoid both a 64-way mux and another M10K.
+    wire [31:0] mark[1:6];
+    reg [31:0] fingerprint;
+    reg invalid_page;
+    wire reject=invalid_page || !usable[owner] || arrivals[owner];
+    wire remember=state==CHECK && probing && streaming && !reject && pass[owner]!=0;
+    wire [2:0] ordinal=pass[owner][2:0]-3'd1;
+    generate
+        for(genvar i=1;i<=6;i=i+1) begin : fingerprints
+            (* ramstyle = "logic" *) reg [31:0] words[0:7];
+            reg [31:0] q;
+            always @(posedge clk) begin
+                if(remember && owner==i) words[ordinal]<=~digest;
+                q<=words[crc_offset[14:12]];
+            end
+            assign mark[i]=q;
+        end
+    endgenerate
+    always @(posedge clk) begin
+        fingerprint<=mark[owner];
+        // Sample only after the final permitted TAIL write. CHECK still
+        // tests current disk presence, even on the commit edge.
+        if(state==VERIFY)
+            invalid_page<=bad || received!=rounded ||
+                (probing && streaming ? (meta_bad || wrong_routes || (number==0 && bad_policy)) :
+                 ~digest!=(refill ? fingerprint : expected));
+    end
     wire admit=state==CHECK && probing && streaming && meta_last && !reject && hold;
     // Earlier launchers predate board revision selection.
     wire [3:0] prior_id=profile==1 ? 4'd8 : profile==4 ? 4'd3 : profile<=7 ? profile : 4'd0;
@@ -344,17 +376,18 @@ module cps_slot_disk #(
                     owner<=booted ? bank : probe;
                     number<=booted ? page : {10'd0,streaming ? meta_page : pass[probe]};
                     refill<=0;
-                    read_ticks<=0; received<=0; bad<=0; digest<='1;
-                    if(booted && ({page,14'd0}>=sizes[bank] ||
-                                  (streaming && page<{10'd0,audio[bank]}))) begin
-                        failed<=1; present[bank]<=0;
-                    end else if(booted) state<=ISSUE;
-                    else begin
-                        rd<=6'd1 << (probe-1'b1);
-                        state<=WAIT_ACK;
-                    end
+                    state<=ADDRESS;
+                end
+                ADDRESS: begin
+                    crc_offset<=next_offset;
+                    if(!probing && ({number,14'd0}>=extent ||
+                                   (streaming && number<{10'd0,audio[owner]}))) begin
+                        failed<=1; present[owner]<=0; state<=IDLE;
+                    end else state<=ISSUE;
                 end
                 ISSUE: begin
+                    transfer<=miss ? index_page : number;
+                    useful<=miss ? 15'd16384 : page_bytes;
                     refill<=miss;
                     if(miss) cached<=0;
                     read_ticks<=0; received<=0; bad<=0; digest<='1;
@@ -363,8 +396,9 @@ module cps_slot_disk #(
                 end
                 WAIT_ACK: if(ack[owner]) begin rd<=0; state<=RECEIVE; end
                 RECEIVE: if(!ack[owner]) begin tail_ticks<=4; state<=TAIL; end
-                TAIL: if(tail_ticks==0) state<=CHECK;
+                TAIL: if(tail_ticks==0) state<=VERIFY;
                       else tail_ticks<=tail_ticks-1'b1;
+                VERIFY: state<=CHECK;
                 CHECK: begin
                     state<=IDLE;
                     refill<=0;
@@ -372,8 +406,6 @@ module cps_slot_disk #(
                         usable[owner]<=0; present[owner]<=0;
                         failed<=!probing;
                     end else if(probing) begin
-                        if(streaming && pass[owner]!=0)
-                            marks[{owner,pass[owner][2:0]-3'd1}]<=~digest;
                         if(streaming ? admit : pass[owner]=={2'b0,final_probe}) begin
                             candidates[owner]<=1;
                         end
