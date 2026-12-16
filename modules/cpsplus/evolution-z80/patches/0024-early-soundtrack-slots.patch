@@ -266,10 +266,10 @@ index 000000000..7a75bd8c8
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_disk.sv b/modules/cpsplus/hdl/cps_early_disk.sv
 new file mode 100644
-index 000000000..70a402f24
+index 000000000..2860eeb60
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_disk.sv
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,217 @@
 +// Read-only stock Main slots. Slot 0 remains native. The launch checker
 +// holds ids/profile stable while armed. CPU resets do not re-arm a disk.
 +// A failed slot is unavailable until relaunch, including a second mount.
@@ -379,6 +379,10 @@ index 000000000..70a402f24
 +    wire miss=!probing && (!cached || tag!=key);
 +    wire [2:0] part=ordinal[2:0]-1'b1;
 +    reg [31:0] expected, expected_mark;
++    // The request stays fixed from issue through the four drain clocks.
++    // Register both addresses before the synchronous integrity reads.
++    reg [5:0] mark_addr;
++    reg [11:0] check_addr;
 +    wire reject=bad || !usable[owner] || arrivals[owner] || received!=rounded ||
 +                (probing ? invalid || unsafe : (refill ? expected_mark : expected)!=~digest);
 +    wire commit=state==CHECK && probing && hold && last && !reject;
@@ -405,9 +409,11 @@ index 000000000..70a402f24
 +            if(mismatch) unsafe<=1;
 +        end
 +        if(beat && refill && &addr[1:0]) checks[addr[13:2]]<={data,collect[55:32]};
++        mark_addr<=key;
++        check_addr<=address[11:0];
 +        if(state==DRAIN) begin
-+            expected<=checks[address[11:0]];
-+            expected_mark<=marks[key];
++            expected<=checks[check_addr];
++            expected_mark<=marks[mark_addr];
 +        end
 +        previous<=mounted;
 +        done<=0; failed<=0;
@@ -483,10 +489,10 @@ index 000000000..70a402f24
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_early_head.sv b/modules/cpsplus/hdl/cps_early_head.sv
 new file mode 100644
-index 000000000..8fb09009e
+index 000000000..332f5221f
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_head.sv
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,58 @@
 +// Store the loop opening as the exact ADX bytes already accepted by the
 +// main decoder. Its predictor at the first byte belongs to the opening,
 +// distinct from the player's snapshot at the post-crossfade resume point.
@@ -503,18 +509,26 @@ index 000000000..8fb09009e
 +    reg reload;
 +    wire ready, valid;
 +    wire [15:0] left, right;
-+    // Overlap the synchronous read with consumption of the previous byte.
-+    // No reads are consumed until the complete opening has been captured.
-+    wire send=written==length && cursor<length && !reload;
-+    wire [15:0] following=cursor+{15'b0,send && ready};
++    // Read directly at the registered cursor. Keep the returned byte
++    // stable through decoder stalls. A bubble between bytes is hidden
++    // by the stereo FIFO, even at the accelerated simulation sample rate.
++    reg [15:0] limit;
++    reg complete, send;
++    wire fetch=complete && !send && cursor<limit;
 +    always @(posedge clk) begin
-+        if(capture && written<length) bytes[written]<=data;
++        limit<=length;
++        if(capture && !complete) bytes[written]<=data;
 +        if(capture && first) initial_history<=history;
-+        if(reset) written<=0;
-+        else if(capture && written<length) written<=written+1'b1;
-+        sample_byte<=bytes[following];
-+        if(reset || rewind) cursor<=0;
-+        else cursor<=following;
++        if(reset) begin written<=0; complete<=0; end
++        else if(capture && !complete) begin
++            written<=written+1'b1;
++            complete<=written+1'b1==limit;
++        end
++
++        if(fetch) sample_byte<=bytes[cursor];
++        if(reset || rewind) begin cursor<=0; send<=0; end
++        else if(fetch) begin cursor<=cursor+1'b1; send<=1; end
++        else if(ready) send<=0;
 +        reload<=!reset && (rewind || (capture && first));
 +    end
 +
@@ -15093,10 +15107,10 @@ index 000000000..b8e442bdd
 +15550008
 diff --git a/modules/cpsplus/hdl/cps_early_weights.sv b/modules/cpsplus/hdl/cps_early_weights.sv
 new file mode 100644
-index 000000000..5ad303927
+index 000000000..9e30970cd
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_early_weights.sv
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,72 @@
 +// Exact Q15 samples. One initial value followed by three 4-bit or seven
 +// 2-bit decrements. Both ports read the same table in opposite directions.
 +module cps_early_weights(
@@ -15105,36 +15119,68 @@ index 000000000..5ad303927
 +);
 +    reg [29:0] table_rom[0:13311];
 +    initial $readmemh("cps_early_weights.hex",table_rom);
-+    wire narrow=samples==7200;
-+    wire [13:0] base=narrow ? 0 : samples==44096 ? 1800 : 7312;
-+    wire [15:0] bounded=index<samples ? index : 0;
-+    wire [15:0] mirror=samples==0 ? 0 : samples-1'b1-bounded;
++
++    // All three windows contain whole rows. Reverse the row number and
++    // the position within a row independently, without a sample subtract.
++    reg [13:0] first, last, offset, addr_a, addr_b;
++    reg [2:0] digit, digit_addr, digit_rom;
++    reg narrow, narrow_addr, narrow_rom;
 +    reg [29:0] a, b;
-+    reg [2:0] i, j;
-+    reg short_row;
-+    function automatic [15:0] value(input [29:0] row, input [2:0] n, input small_row);
++    wire [15:0] bounded=index<samples ? index : 0;
++    always @(posedge clk) begin
++        case(samples)
++            7200:  begin first<=0;    last<=1799; end
++            44096: begin first<=1800; last<=7311; end
++            default: begin first<=7312; last<=13311; end
++        endcase
++        narrow<=samples==7200;
++        offset<=samples==7200 ? bounded[15:2] : {1'b0,bounded[15:3]};
++        digit<=bounded[2:0];
++
++        addr_a<=first+offset;
++        addr_b<=last-offset;
++        digit_addr<=digit;
++        narrow_addr<=narrow;
++
++        a<=table_rom[addr_a];
++        b<=table_rom[addr_b];
++        digit_rom<=digit_addr;
++        narrow_rom<=narrow_addr;
++    end
++
++    // Keep the ROM output mux, delta addition and Q15 subtraction in
++    // separate stages. The player holds its sample until the next tick.
++    function automatic [5:0] delta(input [13:0] row, input [2:0] n, input small_row);
 +        integer k;
-+        reg [5:0] delta;
++        reg [5:0] total;
 +        begin
-+            delta=0;
++            total=0;
 +            if(small_row) begin
 +                for(k=0;k<3;k=k+1)
-+                    if(k<n) delta=delta+{2'b0,row[16+k*4+:4]};
++                    if(k<n[1:0]) total=total+{2'b0,row[k*4+:4]};
 +            end else begin
 +                for(k=0;k<7;k=k+1)
-+                    if(k<n) delta=delta+{4'b0,row[16+k*2+:2]};
++                    if(k<n) total=total+{4'b0,row[k*2+:2]};
 +            end
-+            value=row[15:0]-{10'b0,delta};
++            delta=total;
 +        end
 +    endfunction
++    reg [29:0] row_a, row_b;
++    reg [2:0] pos_a, pos_b;
++    reg short_row;
++    reg [15:0] start_a, start_b;
++    reg [5:0] diff_a, diff_b;
 +    always @(posedge clk) begin
-+        a<=table_rom[base+(narrow ? bounded[15:2] : {1'b0,bounded[15:3]})];
-+        b<=table_rom[base+(narrow ? mirror[15:2] : {1'b0,mirror[15:3]})];
-+        i<=narrow ? {1'b0,bounded[1:0]} : bounded[2:0];
-+        j<=narrow ? {1'b0,mirror[1:0]} : mirror[2:0];
-+        short_row<=narrow;
-+        outgoing<=value(a,i,short_row);
-+        incoming<=value(b,j,short_row);
++        row_a<=a; row_b<=b;
++        pos_a<=digit_rom; pos_b<=~digit_rom;
++        short_row<=narrow_rom;
++
++        start_a<=row_a[15:0]; start_b<=row_b[15:0];
++        diff_a<=delta(row_a[29:16],pos_a,short_row);
++        diff_b<=delta(row_b[29:16],pos_b,short_row);
++
++        outgoing<=start_a-{10'b0,diff_a};
++        incoming<=start_b-{10'b0,diff_b};
 +    end
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_cache.sv b/modules/cpsplus/hdl/cps_slot_cache.sv

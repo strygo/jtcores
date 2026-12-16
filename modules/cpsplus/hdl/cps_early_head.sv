@@ -14,18 +14,26 @@ module cps_early_head(
     reg reload;
     wire ready, valid;
     wire [15:0] left, right;
-    // Overlap the synchronous read with consumption of the previous byte.
-    // No reads are consumed until the complete opening has been captured.
-    wire send=written==length && cursor<length && !reload;
-    wire [15:0] following=cursor+{15'b0,send && ready};
+    // Read directly at the registered cursor. Keep the returned byte
+    // stable through decoder stalls. A bubble between bytes is hidden
+    // by the stereo FIFO, even at the accelerated simulation sample rate.
+    reg [15:0] limit;
+    reg complete, send;
+    wire fetch=complete && !send && cursor<limit;
     always @(posedge clk) begin
-        if(capture && written<length) bytes[written]<=data;
+        limit<=length;
+        if(capture && !complete) bytes[written]<=data;
         if(capture && first) initial_history<=history;
-        if(reset) written<=0;
-        else if(capture && written<length) written<=written+1'b1;
-        sample_byte<=bytes[following];
-        if(reset || rewind) cursor<=0;
-        else cursor<=following;
+        if(reset) begin written<=0; complete<=0; end
+        else if(capture && !complete) begin
+            written<=written+1'b1;
+            complete<=written+1'b1==limit;
+        end
+
+        if(fetch) sample_byte<=bytes[cursor];
+        if(reset || rewind) begin cursor<=0; send<=0; end
+        else if(fetch) begin cursor<=cursor+1'b1; send<=1; end
+        else if(ready) send<=0;
         reload<=!reset && (rewind || (capture && first));
     end
 

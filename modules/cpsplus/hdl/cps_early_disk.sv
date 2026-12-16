@@ -107,6 +107,10 @@ module cps_early_disk #(
     wire miss=!probing && (!cached || tag!=key);
     wire [2:0] part=ordinal[2:0]-1'b1;
     reg [31:0] expected, expected_mark;
+    // The request stays fixed from issue through the four drain clocks.
+    // Register both addresses before the synchronous integrity reads.
+    reg [5:0] mark_addr;
+    reg [11:0] check_addr;
     wire reject=bad || !usable[owner] || arrivals[owner] || received!=rounded ||
                 (probing ? invalid || unsafe : (refill ? expected_mark : expected)!=~digest);
     wire commit=state==CHECK && probing && hold && last && !reject;
@@ -133,9 +137,11 @@ module cps_early_disk #(
             if(mismatch) unsafe<=1;
         end
         if(beat && refill && &addr[1:0]) checks[addr[13:2]]<={data,collect[55:32]};
+        mark_addr<=key;
+        check_addr<=address[11:0];
         if(state==DRAIN) begin
-            expected<=checks[address[11:0]];
-            expected_mark<=marks[key];
+            expected<=checks[check_addr];
+            expected_mark<=marks[mark_addr];
         end
         previous<=mounted;
         done<=0; failed<=0;
