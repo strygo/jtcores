@@ -285,15 +285,16 @@ module cps_slot_disk #(
     wire reject=invalid_page || !usable[owner] || arrivals[owner];
     wire remember=state==CHECK && probing && streaming && !reject && pass[owner]!=0;
     wire [2:0] ordinal=pass[owner][2:0]-3'd1;
+    genvar slot_id;
     generate
-        for(genvar i=1;i<=6;i=i+1) begin : fingerprints
+        for(slot_id=1;slot_id<=6;slot_id=slot_id+1) begin : fingerprints
             (* ramstyle = "logic" *) reg [31:0] words[0:7];
             reg [31:0] q;
             always @(posedge clk) begin
-                if(remember && owner==i) words[ordinal]<=~digest;
+                if(remember && owner==slot_id) words[ordinal]<=~digest;
                 q<=words[crc_offset[14:12]];
             end
-            assign mark[i]=q;
+            assign mark[slot_id]=q;
         end
     endgenerate
     always @(posedge clk) begin

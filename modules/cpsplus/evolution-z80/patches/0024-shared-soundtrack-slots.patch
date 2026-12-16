@@ -852,10 +852,10 @@ index 000000000..591d4d27c
 +endmodule
 diff --git a/modules/cpsplus/hdl/cps_slot_disk.sv b/modules/cpsplus/hdl/cps_slot_disk.sv
 new file mode 100644
-index 000000000..de117011c
+index 000000000..5b476e1fe
 --- /dev/null
 +++ b/modules/cpsplus/hdl/cps_slot_disk.sv
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,426 @@
 +// Shared CPS-2 reader. A new image admission is independent of CPU reset.
 +// IOCTL 6 carries either a legacy catalog or the CPSM slot IDs. Disk 0 stays native.
 +module cps_slot_disk #(
@@ -1143,15 +1143,16 @@ index 000000000..de117011c
 +    wire reject=invalid_page || !usable[owner] || arrivals[owner];
 +    wire remember=state==CHECK && probing && streaming && !reject && pass[owner]!=0;
 +    wire [2:0] ordinal=pass[owner][2:0]-3'd1;
++    genvar slot_id;
 +    generate
-+        for(genvar i=1;i<=6;i=i+1) begin : fingerprints
++        for(slot_id=1;slot_id<=6;slot_id=slot_id+1) begin : fingerprints
 +            (* ramstyle = "logic" *) reg [31:0] words[0:7];
 +            reg [31:0] q;
 +            always @(posedge clk) begin
-+                if(remember && owner==i) words[ordinal]<=~digest;
++                if(remember && owner==slot_id) words[ordinal]<=~digest;
 +                q<=words[crc_offset[14:12]];
 +            end
-+            assign mark[i]=q;
++            assign mark[slot_id]=q;
 +        end
 +    endgenerate
 +    always @(posedge clk) begin
