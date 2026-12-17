@@ -95,7 +95,7 @@ entity T80s is
 		OUT0    : in  std_logic := '0';  -- 0 => OUT(C),0, 1 => OUT(C),255
 		A       : out std_logic_vector(15 downto 0);
 		DI      : in std_logic_vector(7 downto 0);
-		SLOT_IX : out std_logic_vector(15 downto 0);
+		SLOT_IX : out std_logic_vector(31 downto 0);
 		DOUT    : out std_logic_vector(7 downto 0)
 	);
 end T80s;
@@ -157,7 +157,7 @@ architecture rtl of T80s is
 
 begin
 
-	SLOT_IX <= slot_regs(143 downto 128);
+	SLOT_IX <= slot_regs(207 downto 192) & slot_regs(143 downto 128);
 	u0 : T80
 	generic map(
 		Mode => Mode,

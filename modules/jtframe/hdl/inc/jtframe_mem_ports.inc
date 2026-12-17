@@ -63,8 +63,13 @@
                     prog_addr,
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client (MiSTer target only)
-`ifdef CPS2_UNIFIED
+// Soundtrack slots: six image slots on CPS-2, five on CPS-1/CPS-1.5.
+`ifdef CPS2
     input [142:0] slot_rx, output [54:0] slot_tx,
+`else
+    input [139:0] slot_rx, output [51:0] slot_tx,
+`endif
+`ifdef CPS2_UNIFIED
     input           cpsp_game_hold,
     input           cpsp_music_reset,
     input           cpsp_music_boot,

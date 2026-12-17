@@ -83,7 +83,13 @@ assign ba1_din=0, ba2_din=0, ba3_din=0,
 assign clk_gfx  = clk;
 assign rst_gfx  = rst;
 
-always @(posedge clk) rst_game <= hold_rst | rst48;
+wire early_hold;
+wire early_replace;
+wire [2:0] early_driver;
+`ifndef CPSPLUS
+assign early_hold=1'b0;
+`endif
+always @(posedge clk) rst_game <= hold_rst | rst48 | early_hold;
 
 localparam REGSIZE=24;
 
@@ -322,6 +328,9 @@ always @(posedge clk) begin
 end
 /* verilator tracing_off */
 jtcps1_sound u_sound(
+`ifdef CPSPLUS
+    .replace_music(early_replace), .driver(early_driver),
+`endif
     .rst            ( rst_snd[3]    ),
     .clk            ( clk48         ),
 
@@ -447,20 +456,36 @@ wire [3:0] cpsp_status;
 wire [7:0] cpsp_last_cmd;
 wire       cpsp_last_mapped, cpsp_playing;
 
+wire early_armed, legacy_gate, legacy_playing;
+wire [7:0] legacy_idle;
+wire [15:0] legacy_rate;
+wire signed [15:0] legacy_l, legacy_r;
+
+cps_early_unit #(.QSOUND(1'b0)) u_early(
+    .clk(clk), .reset(rst_game), .pause(~dip_pause), .cen_sample(cpsp_cen), .cen_frame(cpsp_frame),
+    .rx(slot_rx), .tx(slot_tx), .rom_wr(ioctl_rom && ioctl_wr),
+    .rom_addr(ioctl_addr), .rom_data(ioctl_dout),
+    .latch(snd_latch0), .fade_latch(snd_latch1), .cs(1'b0), .rnw(1'b1),
+    .dsn(2'b11), .bus_addr(23'd0), .bus_data(8'd0), .idle(cpsp_idle),
+    .legacy_gate(legacy_gate), .legacy_idle(legacy_idle), .legacy_playing(legacy_playing),
+    .legacy_rate(legacy_rate), .legacy_l(legacy_l), .legacy_r(legacy_r),
+    .replace_music(early_replace), .driver(early_driver), .armed(early_armed), .hold(early_hold), .gate(cpsp_sub), .playing(cpsp_playing),
+    .rate(cpsp_rate), .audio_l(cpsp_l), .audio_r(cpsp_r)
+);
 cpsplus_cps1_top u_cpsplus(
-    .rst            ( rst           ),
+    .rst            ( rst | early_armed           ),
     .clk            ( clk           ),
     .latch          ( snd_latch0    ),  // raw 68K command latch (clk48)
-    .sub            ( cpsp_sub      ),
-    .idle_byte      ( cpsp_idle     ),
+    .sub            ( legacy_gate      ),
+    .idle_byte      ( legacy_idle     ),
     .cen_sample     ( cpsp_cen      ),
     .cen_frame      ( cpsp_frame    ),
     .osd_pause      ( ~dip_pause    ),
-    .audio_l        ( cpsp_l        ),
-    .audio_r        ( cpsp_r        ),
+    .audio_l        ( legacy_l        ),
+    .audio_r        ( legacy_r        ),
     .sample_vld     (               ),
-    .playing        ( cpsp_playing  ),
-    .trk_rate       ( cpsp_rate     ),
+    .playing        ( legacy_playing  ),
+    .trk_rate       ( legacy_rate     ),
     .base_addr      ( 32'h3000_0000 ),  // MRA ROM image base in DDR
     .base_indirect  ( 1'b1          ),  // pack pointer at image bytes 8-9
     .osd_en         ( cpsp_osd_en   ),

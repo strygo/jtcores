@@ -193,7 +193,7 @@ end
 endmodule
 
 module jtframe_z80_romwait (
-    output [15:0] slot_ix,
+    output [31:0] slot_ix,
     input         rst_n,
     input         clk,
     input         cen,
@@ -250,7 +250,7 @@ endmodule
 // Note that this Z80 operates one clock cycle behind cpu_cen
 // Because of the internal gating done to it
 module jtframe_z80_devwait (
-    output [15:0] slot_ix,
+    output [31:0] slot_ix,
     input         rst_n,
     input         clk,
     input         cen,
@@ -359,7 +359,7 @@ endmodule
 /////////////////////////////////////////////////////////////////////
 
 module jtframe_z80 (
-    output [15:0] slot_ix,
+    output [31:0] slot_ix,
     input         rst_n,
     input         clk,
     input         cen,

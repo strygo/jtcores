@@ -17,12 +17,16 @@
     Date: 19-9-2020 */
 
 module jtcps15_sound(
+`ifdef CPS2
+    input [16:0] stock_gain, input [3:0] slot_profile, input slot_replace,
+`elsif CPSPLUS
+    input replace_music,
+`endif
     input             rst,
     input             clk96,
     input             clk48,
     input             cen8,
     input             vol_up,
-    input [16:0] stock_gain, input [3:0] slot_profile, input slot_replace,
     input             vol_down,
     output reg [12:0] volume, // volume moves in 2dB steps
     // Decode keys
@@ -126,11 +130,22 @@ reg         base_sample;
 reg         last_pids_n;
 reg         rom_okl, last_romcs;
 
-wire mute_read, slot_gain; wire [15:0] slot_ix;
+// CPS+ soundtrack readers: the CPS-2 six-slot writer and the CPS-1.5 early
+// gain watcher. A plain build reads RAM and writes the DSP unchanged.
+wire mute_read, suppress_gain; wire [31:0] slot_ix;
+`ifdef CPS2
 cps_slot_writer u_slot_writer(
     .clk(clk48),.reset(rst),.replace_music(slot_replace),.z80_bus(main_busn),
     .m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),.address(A),.override_read(mute_read),
-    .stock_gain(stock_gain),.profile(slot_profile),.ix(slot_ix),.value(cpu_dout),.suppress_gain(slot_gain));
+    .stock_gain(stock_gain),.profile(slot_profile),.ix(slot_ix[15:0]),.value(cpu_dout),.suppress_gain(suppress_gain));
+`elsif CPSPLUS
+assign mute_read=1'b0;
+cps_early_gain u_gain(.clk(clk48),.reset(rst),.replace_music(replace_music),
+    .z80_bus(main_busn),.m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),
+    .address(A),.ix(slot_ix[15:0]),.value(bus_din),.suppress_gain(suppress_gain));
+`else
+assign mute_read=1'b0, suppress_gain=1'b0;
+`endif
 assign      dsp_rdy_n = ~(dsp_irq | dsp_iack);
 assign      dsp_doen  = 1; // ignored by dsp16
 
@@ -234,7 +249,7 @@ always @(posedge clk48, posedge rst) begin
                 1: cpu2dsp[ 7: 0] <= bus_din; // data word LSB
                 2: begin
                     cpu2dsp[23:16] <= bus_din;
-                    if(slot_gain) cpu2dsp[15:0] <= 0;
+                    if(suppress_gain) cpu2dsp[15:0] <= 0;
                 end // address
                 default:;
             endcase // A[2:0]
