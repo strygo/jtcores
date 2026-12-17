@@ -181,6 +181,7 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [2:0] stop_why;
     reg [7:0] verb, cf_verb;
     reg [5:0] cf_idx;
+    reg cf_ph;                  // the control map answers a clock after c_idx
     reg [5:0] inj_i;
     assign c_slot=ctrl_slot;
     assign c_idx=cf_idx[4:0];
@@ -250,7 +251,7 @@ module cps_contract #(parameter integer SLOTS=6)(
             paused<=0; resume_due<=0; held<=0; cue_valid<=0; cue_live<=0; cue_blocked<=0;
             playing<=0; fading<=0; level<=UNITY; pending<=PEND_NONE; failed<=0;
             selected<=0; applied<=0; latch<=8'hff; present_on<=0; blocked_on<=0;
-            rec_n<=0; rec_has<=0; cmt_n<=0; cmt_has<=0; cue_n<=0; dv_i<=0; cf_idx<=0;
+            rec_n<=0; rec_has<=0; cmt_n<=0; cmt_has<=0; cue_n<=0; dv_i<=0; cf_idx<=0; cf_ph<=0;
             sreq_valid<=0; failed_select<=0; lost<=0; pub_valid<=0; seq<=0;
             q_cue<=0; q_result<=0; pub_caps<=0; pub_avail<=0; pub_active<=0; pub_pending<=16'hffff;
             pub_status<=0; look_cmd<=0; play_slot<=0; play_cmd<=0; st_slot<=0; st_cmd<=0;
@@ -413,7 +414,8 @@ module cps_contract #(parameter integer SLOTS=6)(
                 `RET
             end
             // Control map of one slot: the verb of c, 0 by default.
-            S_CFIND: begin
+            S_CFIND: if(!cf_ph) cf_ph<=1; else begin
+                cf_ph<=0;
                 if(cf_idx>={1'b0,verbs_of(ctrl_slot)} || cf_idx>=32) begin
                     cf_verb<=0; cf_idx<=0; `RET
                 end else if(c_entry[23:8]==c) begin

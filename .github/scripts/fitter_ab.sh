@@ -93,8 +93,13 @@ harvest() {
     # (seen as sidi128), so $BUILDDIR/$TARGET is unreliable. Prefer a dir that
     # actually contains the rbf/sof; else any output_files under cores/$CORE.
     local of logf
-    of=$(dirname "$(find "$JTROOT/cores/$CORE" -name "$NAME.rbf" -o -name "$NAME.sof" 2>/dev/null | head -1)" 2>/dev/null)
-    [ -d "$of" ] || of=$(find "$JTROOT/cores/$CORE" -type d -name output_files 2>/dev/null | head -1)
+    # (A failed fit leaves no rbf/sof: dirname of nothing is ".", so test the
+    # search result itself before taking its directory.)
+    local hit
+    hit=$(find "$JTROOT/cores/$CORE" \( -name "$NAME.rbf" -o -name "$NAME.sof" \) 2>/dev/null | head -1)
+    of=""
+    [ -n "$hit" ] && of=$(dirname "$hit")
+    [ -n "$of" ] && [ -d "$of" ] || of=$(find "$JTROOT/cores/$CORE" -type d -name output_files 2>/dev/null | head -1)
     logf=$(find "$JTROOT/log" -name "$NAME.log" 2>/dev/null | head -1)
     if [ -n "$logf" ]; then
         cp "$logf" "$out/" 2>/dev/null || true
@@ -120,6 +125,18 @@ harvest() {
     for f in fit.rpt sta.rpt map.rpt; do        # big ones -> gzip
         if [ -e "$of/$NAME.$f" ]; then gzip -c "$of/$NAME.$f" > "$out/$NAME.$f.gz"; fi
     done
+    # Synthesis detail that survives a failed fit: the suppressed messages,
+    # the per-entity synthesis utilization, and every RAM Quartus did not
+    # infer (with its reason), so oversized logic arrays show up in one run.
+    if [ -e "$of/$NAME.map.smsg" ]; then gzip -c "$of/$NAME.map.smsg" > "$out/$NAME.map.smsg.gz"; fi
+    if [ -e "$of/$NAME.map.rpt" ]; then
+        awk '/; Analysis & Synthesis Resource Utilization by Entity/{f=1} f&&/^$/{exit} f' \
+            "$of/$NAME.map.rpt" > "$out/map_by_entity.txt" || true
+        awk '/; Analysis & Synthesis RAM Summary/{f=1} f&&/^$/{exit} f' \
+            "$of/$NAME.map.rpt" > "$out/map_ram_summary.txt" || true
+    fi
+    cat "$logf" "$of/$NAME.map.smsg" 2>/dev/null | \
+        grep -E "\((27600[0-9]|276014|276020|276027)\)" | sort -u > "$out/ram_inference.txt" || true
     for f in sdram_stuck.rpt sdram_io.rpt; do
         cp "$of/$f" "$out/" 2>/dev/null || true
     done

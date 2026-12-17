@@ -125,8 +125,24 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
     reg [3:0] s_first[1:SLOTS], s_end[1:SLOTS];
     reg [27:0] s_size[1:SLOTS];
     reg s_xfade[1:SLOTS];
-    reg [23:0] ctrl[0:255];
-    reg [31:0] pcrc[0:63];
+    // Control maps and page CRCs of every slot, in block RAM: one write
+    // port (fed from registers) and one registered read port each. Both
+    // are written during admission only and read once the slots are live.
+    (* ramstyle = "M10K, no_rw_check" *) reg [23:0] ctrl[0:255];
+    (* ramstyle = "M10K, no_rw_check" *) reg [31:0] pcrc[0:63];
+    reg ctrl_we=0, pcrc_we=0;
+    reg [7:0] ctrl_wa;
+    reg [5:0] pcrc_wa;
+    reg [23:0] ctrl_wd, ctrl_q;
+    reg [31:0] pcrc_wd, pcrc_q;
+    always @(posedge clk) begin
+        if(ctrl_we) ctrl[ctrl_wa]<=ctrl_wd;
+        ctrl_q<=ctrl[{c_slot,c_idx}];
+    end
+    always @(posedge clk) begin
+        if(pcrc_we) pcrc[pcrc_wa]<=pcrc_wd;
+        pcrc_q<=pcrc[{d_slot,d_page}];
+    end
     genvar gs;
     generate for(gs=1;gs<=SLOTS;gs=gs+1) begin: flat
         assign rows_all[(gs-1)*13+:13]=s_rows[gs];
@@ -134,12 +150,12 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
         assign stop_all[(gs-1)*16+:16]=s_stop[gs];
         assign verbs_all[(gs-1)*6+:6]=s_verbs[gs];
     end endgenerate
-    assign c_entry=ctrl[{c_slot,c_idx}];
+    assign c_entry=ctrl_q;      // a clock after c_slot/c_idx
     assign d_first=s_first[d_slot];
     assign d_end=s_end[d_slot];
     assign d_size=s_size[d_slot];
     assign d_xfade=s_xfade[d_slot];
-    assign d_page_crc=pcrc[{d_slot,d_page}];
+    assign d_page_crc=pcrc_q;   // a clock after d_slot/d_page
 
     // ----------------------------------------------------- derived values
     wire cps1=family==CPS1;
@@ -239,7 +255,7 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
     wire [4:0] r_idx=r_rel[7:3];
     integer k;
     always @(posedge clk) begin
-        kt_we<=0; done<=0; want<=0;
+        kt_we<=0; done<=0; want<=0; ctrl_we<=0; pcrc_we<=0;
         if(reset) begin
             state<=IDLE; have_host<=0;
             for(k=1;k<=SLOTS;k=k+1) begin s_rows[k]<=0; s_replay[k]<=0; s_stop[k]<=0; s_verbs[k]<=0; end
@@ -301,13 +317,15 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
                            !(bytes[0]==0 || (bytes[0]>=2 && bytes[0]<=7) || bytes[0]==15))
                             p5_entry<=0;
                         prev_cmd<={bytes[1],bytes[2]};
-                        ctrl[{job,entries[4:0]}]<={bytes[1],bytes[2],bytes[0]};
+                        ctrl_we<=1; ctrl_wa<={job,entries[4:0]}; ctrl_wd<={bytes[1],bytes[2],bytes[0]};
                     end else if(data!=0 || bytes[0]!=0 || bytes[1]!=0 || bytes[2]!=0) p5_entry<=0;
                     entries<=entries+1'b1;
                 end
                 // Locator: index page CRCs, then zero up to the stream type.
                 if(addr>=16'h160 && addr<16'h180 && addr[1:0]==3) begin
                     idx_crc[addr[4:2]]<={data,bytes[0],bytes[1],bytes[2]};
+                    // The slot's page CRCs are only read once it is admitted.
+                    pcrc_we<=1; pcrc_wa<={job,addr[4:2]}; pcrc_wd<={data,bytes[0],bytes[1],bytes[2]};
                     if({4'd0,addr[4:2]}>=last_page-first && {data,bytes[0],bytes[1],bytes[2]}!=0)
                         loc_tail<=0;
                 end
@@ -429,7 +447,6 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
                     s_end[job]<=last_page[3:0];
                     s_size[job]<=lsize[27:0];
                     s_xfade[job]<=xfade!=0;
-                    for(k=0;k<8;k=k+1) pcrc[{job,k[2:0]}]<=idx_crc[k];
                     if(!have_host) begin
                         have_host<=1;
                         h_cmd_hi<=o_hi[4:0]; h_cmd_lo<=o_lo[4:0]; h_arg_hi<=o_ahi[4:0];
