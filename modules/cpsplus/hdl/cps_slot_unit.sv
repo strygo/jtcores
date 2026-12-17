@@ -107,7 +107,9 @@ module cps_slot_unit #(
         .gate(old_gate),.replacing(old_replace),.fade(old_fade),.active(old_active),
         .requested(old_requested),.target(old_target),.cue(old_cue),.row(old_row),
         .prepare(old_prepare),.flush(old_flush),.start(old_start),.stop(old_stop),.held(old_held),.*);
-    wire [15:0] tail_bytes=row[31:29]==1 ? 16'd49608 : row[31:29]==2 ? 16'd54000 :
+    // Crossfade tail bytes: half for a mono row (bit 125).
+    wire [15:0] stereo_tail=row[31:29]==1 ? 16'd49608 : row[31:29]==2 ? 16'd54000 :
         row[31:29]==3 ? 16'd55908 : 16'd8100;
+    wire [15:0] tail_bytes=row[125] ? stereo_tail>>1 : stereo_tail;
     cps_slot_cache #(.BANK_BITS(3)) cache(.commit(start),.xfade_bytes(tail_bytes),.row({row[127:32],4'd0,row[27:0]}),.*);
 endmodule

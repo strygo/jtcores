@@ -174,7 +174,10 @@ wire       loops   = (lend_r != 32'd0);
 // crossfade feed behaviour: retain and decode XFADE_N extra samples (the
 // tail) past loop_end, and move the wrap/snapshot point to loop_start+N.
 wire       xf_feed = xfen_r && loops;
-wire [31:0] xfb    = window_r==16'd48000 ? 32'd54000 : window_r==16'd44096 ? 32'd49608 : 32'd8100;
+// Crossfade tail in ADX bytes: 32 samples per 36-byte stereo frame pair,
+// per 18-byte mono frame. A mono tail is half the stereo byte count.
+wire [31:0] xfb_stereo = window_r==16'd48000 ? 32'd54000 : window_r==16'd44096 ? 32'd49608 : 32'd8100;
+wire [31:0] xfb    = stereo_r ? xfb_stereo : {1'b0,xfb_stereo[31:1]};
 wire [31:0] wrap_pos = lstart_r + (xf_feed ? xfb : 32'd0);   // resume position
 wire [31:0] snap_pos = wrap_pos;                             // predictor snap
 // After the last finite wrap the feed no longer stops at the loop threshold:
@@ -788,7 +791,7 @@ cps_early_head head(
     .clk(clk),.reset(rst || init_go || stop || auto_stop || halt_p),
     .capture(accept && xf_feed && !snap_taken && pos>=lstart_r),
     .first(pos==lstart_r),.data(cur_byte),.history(adx_hist_out),
-    .c1(c1_r),.c2(c2_r),.length(xfb[15:0]),.pair(opening),
+    .c1(c1_r),.c2(c2_r),.length(xfb[15:0]),.stereo(stereo_r),.pair(opening),
     .take(consume_head),.rewind(consume_head && dpos==wrap_thr_r)
 );
 

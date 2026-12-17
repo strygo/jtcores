@@ -25,7 +25,9 @@ module cps_early_playback(
     wire mem_rd, mem_ack;
     wire [28:0] mem_addr;
     wire [63:0] mem_data;
-    wire [15:0] extra=tail==48000 ? 54000 : tail==44096 ? 49608 : 8100;
+    // Crossfade tail bytes: half for a mono row (bit 125).
+    wire [15:0] stereo_extra=tail==48000 ? 54000 : tail==44096 ? 49608 : 8100;
+    wire [15:0] extra=entry[125] ? stereo_extra>>1 : stereo_extra;
     cps_slot_cache #(.BANK_BITS(3)) cache(.target(choice),.row(entry),.xfade_bytes(extra),.*);
     wire [31:0] ls, le;
     cps_slot_position left_end(clk,row[87:64],ls);

@@ -4,7 +4,7 @@
 module cps_early_head(
     input wire clk, reset, capture, first, take, rewind,
     input wire [7:0] data, input wire [63:0] history,
-    input wire [15:0] c1, c2, length,
+    input wire [15:0] c1, c2, length, input wire stereo,
     output wire [31:0] pair
 );
     reg [7:0] bytes[0:53999];
@@ -51,7 +51,7 @@ module cps_early_head(
             if(take) get<=get+1'b1;
         end
     end
-    cpsplus_adx decode(.clk(clk),.rst(reset),.clr(rewind),.stereo(1'b1),
+    cpsplus_adx decode(.clk(clk),.rst(reset),.clr(rewind),.stereo(stereo),
         .c1(c1),.c2(c2),.din(sample_byte),.din_valid(send),.din_ready(ready),
         .pcm_l(left),.pcm_r(right),.pcm_valid(valid),.pcm_ready(space),
         .hist_in(initial_history),.hist_load(reload),.hist_out(),.busy(),.eof());
