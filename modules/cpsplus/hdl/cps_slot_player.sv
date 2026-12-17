@@ -970,7 +970,10 @@ module cps_early_head(
     wire [7:0] sample_byte=high ? q[lane*8+:8] : low_byte;
     always @(posedge clk) begin
         if(push) gather<={data,gather[23:8]};
-        if(push && written>=8192 && &written[1:0]) upper[wr_idx]<={data,gather};
+        // A mono 49,696-sample tail is 27,954 bytes: its last word holds
+        // two bytes. Store a short final word at its low lanes.
+        if(push && written>=8192 && (&written[1:0] || written+16'd1==limit))
+            upper[wr_idx]<={data,gather}>>{~written[1:0],3'b0};
         if(fetch && cursor>=8192) q<=upper[rd_idx];
         if(fetch) begin
             high<=cursor>=8192;
