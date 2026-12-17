@@ -98,26 +98,48 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [7:0] rec_val[0:31], cmt_val[0:31], cue_val[0:31];
     reg [31:0] rec_has, cmt_has;
     reg [4:0] rec_n, cmt_n, cue_n;
-    wire [23:0] g_off=game_addr-mailbox_base;
-    wire g_hold=live && !byte_latch && game_wr && h_hold!=0 && game_addr==home+{11'd0,h_hold};
+    // Bus side, timed for the 68000 bus: the addresses are fixed once the
+    // launcher is read, so they are registered; only the address match and
+    // the handshake compare stay in the write's own clock.
+    reg [23:0] mbase, lat_addr, hold_addr;
+    always @(posedge clk) begin
+        mbase<=mailbox_base;
+        lat_addr<=mailbox_base+24'd1;
+        hold_addr<=home+{11'd0,h_hold};
+    end
+    wire [23:0] g_off=game_addr-mbase;
+    wire g_hold=live && !byte_latch && game_wr && h_hold!=0 && game_addr==hold_addr;
     wire g_box=live && !byte_latch && game_wr && g_off<24'd32 && !g_hold;
     wire g_commit=g_box && g_off[4:0]==h_hs && game_data==h_pending;
-    wire g_latch=live && byte_latch && game_wr && game_addr==mailbox_base+24'd1;
+    wire g_latch=live && byte_latch && game_wr && game_addr==lat_addr;
     wire [15:0] staged={h_cmd_hi!=0 ? shadow[h_cmd_hi] : 8'd0,shadow[h_cmd_lo]};
     wire [2:0] gk=effective==0 ? K_LEAVE : b_kinds[(effective-1)*3+:3];
-    wire gate_table=g_commit && effective!=0 && staged<h_control && staged<{3'd0,rows_of(effective)} &&
-        gk[1] && `CPS_ON(R_X1);
-    // The record after appending offset o (its earlier write dropped, X7).
+    // The gate's table half: the staged command's kind in the applied slot.
+    // Everything it reads settles clocks before the handshake write (the
+    // command bytes are written at least one 68000 bus cycle earlier), so it
+    // is registered and the write's own clock only adds the address match.
+    reg gate_arm=0;
+    always @(posedge clk)
+        gate_arm<=effective!=0 && staged<h_control && staged<{3'd0,rows_of(effective)} && gk[1] &&
+            `CPS_ON(R_X1);
+    wire gate_table=g_commit && gate_arm;
+    // A mailbox byte write lands a clock later (shadow, record), from
+    // registers. The record keeps each offset once, in write order: the
+    // offset's earlier entry is removed and the offset appended (X7).
+    reg r_box=0, r_hs=0;
+    reg [4:0] r_off;
+    reg [7:0] r_data;
     reg [4:0] app_ord[0:30];
     reg [4:0] app_n;
+    reg [30:0] r_match, r_before;
     always @* begin
-        app_n=0;
-        for(i=0;i<31;i=i+1) app_ord[i]=0;
+        for(i=0;i<31;i=i+1) r_match[i]=i<rec_n && rec_ord[i]==r_off;
+        r_before[0]=r_match[0];
+        for(i=1;i<31;i=i+1) r_before[i]=r_before[i-1] || r_match[i];
+        app_n=rec_n-{4'd0,r_before[30]};
         for(i=0;i<31;i=i+1)
-            if(i<rec_n && rec_ord[i]!=g_off[4:0]) begin
-                app_ord[app_n]=rec_ord[i]; app_n=app_n+1'b1;
-            end
-        if(app_n<31) app_ord[app_n]=g_off[4:0];
+            app_ord[i]=i<app_n ? (r_before[i] && i<30 ? rec_ord[(i+1)%31] : rec_ord[i]) :
+                       i==app_n ? r_off : 5'd0;
     end
 
     // Game events wait in order; the rest are flags.
@@ -273,14 +295,18 @@ module cps_contract #(parameter integer SLOTS=6)(
         for(i=SLOTS;i>=1;i=i-1) if(f_fail[i]) fail_pick=i[2:0];
     end
     wire g_pop=st==S_IDLE && started && gq_n!=0;
+    // A bus write takes four clocks to settle (record, shadow, kinds read,
+    // gate_arm); busy (bench only) covers them.
+    reg [2:0] bus_wait=0;
+    always @(posedge clk) bus_wait<=g_box || g_hold || g_latch ? 3'd4 : bus_wait-{2'd0,bus_wait!=0};
     assign busy=st!=S_IDLE || gq_n!=0 || f_sound || f_frame || f_pause || f_query || f_fail!=0 ||
-                (ready && !started);
+                (ready && !started) || bus_wait!=0;
     wire sel_ok=sreq_key<=31 && (sreq_key==0 || (sreq_key<=SLOTS && pub_avail[sreq_key[2:0]]));
 
     always @(posedge clk) begin
         start<=0; stop<=0; inj_we<=0;
         if(reset) begin
-            started<=0; st<=S_IDLE; sp<=0; gq_wr<=0; gq_rd<=0; gq_n<=0;
+            started<=0; st<=S_IDLE; sp<=0; gq_wr<=0; gq_rd<=0; gq_n<=0; r_box<=0; r_hs<=0;
             f_sound<=0; f_frame<=0; f_pause<=0; f_query<=0; f_fail<=0; pause_seen<=0;
             paused<=0; resume_due<=0; held<=0; cue_valid<=0; cue_live<=0; cue_blocked<=0;
             playing<=0; fading<=0; level<=UNITY; pending<=PEND_NONE; failed<=0;
@@ -292,14 +318,18 @@ module cps_contract #(parameter integer SLOTS=6)(
             for(i=0;i<32;i=i+1) shadow[i]<=0;
         end else begin
             // ---------------------------------------------- bus side
-            if(g_box && g_off[4:0]!=h_hs) begin
-                shadow[g_off[4:0]]<=game_data;
-                rec_val[g_off[4:0]]<=game_data;
-                rec_has[g_off[4:0]]<=1;
+            r_box<=g_box && g_off[4:0]!=h_hs;
+            r_hs<=g_box && g_off[4:0]==h_hs && (game_data!=h_pending || !gate);
+            r_off<=g_off[4:0];
+            r_data<=game_data;
+            if(r_box) begin
+                shadow[r_off]<=r_data;
+                rec_val[r_off]<=r_data;
+                rec_has[r_off]<=1;
                 for(i=0;i<31;i=i+1) rec_ord[i]<=app_ord[i];
                 rec_n<=app_n+1'b1;
             end
-            if(g_box && g_off[4:0]==h_hs && (game_data!=h_pending || !gate)) shadow[h_hs]<=game_data;
+            if(r_hs) shadow[h_hs]<=r_data;
             if(g_commit) begin
                 for(i=0;i<31;i=i+1) cmt_ord[i]<=rec_ord[i];
                 for(i=0;i<32;i=i+1) cmt_val[i]<=rec_val[i];
