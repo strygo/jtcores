@@ -49,6 +49,7 @@ module cps_pack_disk #(
         end
     endfunction
 
+`include "cps_rules.svh"
     localparam [1:0] K_ADMIT=0, K_REFILL=1, K_AUDIO=2;
     localparam [3:0] IDLE=0, WAIT_ACK=1, RECEIVE=2, TAIL=3, VERIFY=4, CHECK=5, POISON=6,
                      ISSUE=7, AWAIT=8, ROW=9, ROW_Q=10, ADDRESS=11, EXPECT=12, EXPECT_Q=13,
@@ -128,7 +129,7 @@ module cps_pack_disk #(
         if(state==VERIFY)
             invalid<=bad || received!=rounded ||
                 (kind==K_REFILL && ~digest!=d_page_crc) ||
-                (kind==K_AUDIO && ~digest!=expected);
+                (kind==K_AUDIO && ~digest!=expected && `CPS_ON(R_R1));
 
     always @(posedge clk) begin
         mounted_d<=mounted;

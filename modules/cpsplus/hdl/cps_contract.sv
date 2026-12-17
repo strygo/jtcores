@@ -11,9 +11,9 @@
 // injection, frames). A recording ends when the player reports it (ended)
 // and is stopped at the next frame, as the model counts it.
 //
-// R1: chk_bad and gchk_bad say whether a row's audio pages are known bad.
-// The vector bench answers from the pack; the MiSTer disk answers with what
-// it has read so far, so a page that fails later arrives as fail_wr (X17).
+// R1: a host knows a page is bad only once it has read it. Every failed
+// read, the first one at a track's start included, arrives as fail_wr and
+// acts as a switch to Original (X17).
 module cps_contract #(parameter integer SLOTS=6)(
     input wire clk, reset,
     input wire ready,                  // launcher checked and every slot admitted
@@ -42,8 +42,6 @@ module cps_contract #(parameter integer SLOTS=6)(
     // Host events.
     input wire frame, input wire pause, input wire fail_wr, input wire [2:0] fail_slot,
     input wire ended,                  // the playing recording has run out
-    output wire [2:0] chk_slot, output wire [15:0] chk_cmd, input wire chk_bad,
-    output wire [2:0] gchk_slot, output wire [15:0] gchk_cmd, input wire gchk_bad,
     // Audio 1.x: selections, queries and the published snapshot.
     input wire sel_host, input wire [15:0] sel_host_key,
     input wire sel_game, input wire [15:0] sel_game_key,
@@ -107,11 +105,9 @@ module cps_contract #(parameter integer SLOTS=6)(
     wire g_latch=live && byte_latch && game_wr && game_addr==mailbox_base+24'd1;
     wire [15:0] staged={h_cmd_hi!=0 ? shadow[h_cmd_hi] : 8'd0,shadow[h_cmd_lo]};
     assign b_row=staged[12:0];
-    assign gchk_slot=effective;
-    assign gchk_cmd=staged;
     wire [2:0] gk=effective==0 ? K_LEAVE : b_kinds[(effective-1)*3+:3];
     assign gate=g_commit && effective!=0 && staged<h_control && staged<{3'd0,rows_of(effective)} &&
-        gk[1] && `CPS_ON(R_X1) && !(gk[2] && gchk_bad && `CPS_ON(R_R1));
+        gk[1] && `CPS_ON(R_X1);
     // The record after appending offset o (its earlier write dropped, X7).
     reg [4:0] app_ord[0:30];
     reg [4:0] app_n;
@@ -182,15 +178,12 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg ev_fwd, fwd, cmd_byte;
     reg [2:0] cslot, rkind, k2, st_slot, st_kind, sw_old, sw_new, sw_kind, ctrl_slot, any_slot;
     reg [15:0] st_cmd, end_cmd, sel_key;
-    reg st_ok;
     reg [2:0] stop_why;
     reg [7:0] verb, cf_verb;
     reg [5:0] cf_idx;
     reg [5:0] inj_i;
     assign c_slot=ctrl_slot;
     assign c_idx=cf_idx[4:0];
-    assign chk_slot=st_slot;
-    assign chk_cmd=st_cmd;
     // Divider: dv_q = dv_num / dv_den, dv_rem the remainder.
     reg [39:0] dv_num, dv_q;
     reg [32:0] dv_rem;
@@ -410,11 +403,8 @@ module cps_contract #(parameter integer SLOTS=6)(
                 end
             end
             S_CMD_PLAYED: begin
-                if(!st_ok) set_cue(0);
-                else begin
-                    set_cue(rkind[1] && `CPS_ON(R_X1));
-                    fwd<=!(rkind[1] && `CPS_ON(R_X1));
-                end
+                set_cue(rkind[1] && `CPS_ON(R_X1));
+                fwd<=!(rkind[1] && `CPS_ON(R_X1));
                 `RET
             end
             S_CMD_STOPPED: begin
@@ -474,16 +464,10 @@ module cps_contract #(parameter integer SLOTS=6)(
                 `RET
             end
             S_START: begin
-                if(chk_bad && `CPS_ON(R_R1)) begin
-                    failed[st_slot]<=1;
-                    `EV(("EV failed %0d", st_slot));
-                    st_ok<=0; stop_why<=W_FAILED; st<=S_STOP;
-                end else begin
-                    playing<=1; play_slot<=st_slot; play_cmd<=st_cmd; play_kind<=st_kind;
-                    level<=UNITY; fading<=0; held<=0; start<=1; st_ok<=1;
-                    `EV(("EV start %0d %0d", st_slot, st_cmd));
-                    `RET
-                end
+                playing<=1; play_slot<=st_slot; play_cmd<=st_cmd; play_kind<=st_kind;
+                level<=UNITY; fading<=0; held<=0; start<=1;
+                `EV(("EV start %0d %0d", st_slot, st_cmd));
+                `RET
             end
             // ------------------------------------- select / apply / switch
             S_SELECT: begin
