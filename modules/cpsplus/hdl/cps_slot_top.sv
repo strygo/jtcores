@@ -40,7 +40,7 @@ module cps_slot_top #(parameter
     TRK_AW    = 7
 `endif
 )(
-    input [47:0] catalog_bus, output [31:0] catalog_q, input [3:0] slot_profile, input slot_mode, slot_start, slot_stop, slot_held, slot_fade,
+    input [3:0] slot_profile, input slot_mode, slot_start, slot_stop, slot_held, slot_fade,
     input [15:0] slot_arg, input [127:0] slot_row,
     output slot_rd, output [28:0] slot_addr, output slot_done,
     input slot_ack, input [63:0] slot_data,
@@ -275,7 +275,7 @@ cpsplus_ddr #(
 );
 
 wire signed [15:0] pl_audio_l, pl_audio_r;   // player audio (declared before use)
-cps_slot_player u_player (.catalog_bus(catalog_bus),.catalog_q(catalog_q),.trk_window(slot_mode ? slot_window : 16'd7200),
+cps_slot_player u_player (.trk_window(slot_mode ? slot_window : 16'd7200),
     .rst            ( rst_i           ),
     .clk            ( clk           ),
     .cen_sample     ( cen_sample    ),

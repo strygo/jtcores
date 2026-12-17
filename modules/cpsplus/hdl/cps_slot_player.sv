@@ -113,7 +113,6 @@ module cps_slot_player #(parameter
     input signed [15:0] trk_c1,       // ADX predictor coefficients
     input signed [15:0] trk_c2,
     input      [ 6:0] trig_gain,      // trigger row gain, 0x7f = unity
-    input wire [47:0] catalog_bus, output wire [31:0] catalog_q,
     input [15:0] trk_window,
     input             trk_xfade_en,       // per-track loop crossfade enable
     input      [31:0] trk_loop_start_smp, // loop points in samples (frame-
@@ -788,7 +787,7 @@ wire        in_tail = xf_on && o_more_wraps
 wire [31:0] opening;
 wire consume_head = cen_sample && playing_r && !osd_pause && !fempty &&
                     !head_fresh && in_tail && !halt_p && !track_done;
-cps_early_head head(.catalog_bus(catalog_bus),.catalog_q(catalog_q),
+cps_early_head head(
     .clk(clk),.reset(rst || init_go || stop || auto_stop || halt_p),
     .capture(accept && xf_feed && !snap_taken && pos>=lstart_r),
     .first(pos==lstart_r),.data(cur_byte),.history(adx_hist_out),
@@ -923,7 +922,6 @@ endmodule
 // main decoder. Its predictor at the first byte belongs to the opening,
 // distinct from the player's snapshot at the post-crossfade resume point.
 module cps_early_head(
-    input wire [47:0] catalog_bus, output wire [31:0] catalog_q,
     input wire clk, reset, capture, first, take, rewind,
     input wire [7:0] data, input wire [63:0] history,
     input wire [15:0] c1, c2, length, input wire stereo,
@@ -959,26 +957,21 @@ module cps_early_head(
         reload<=!reset && (rewind || (capture && first));
     end
 
-    // Legacy catalogs use the last 48 KiB for page CRCs. Their ADX
-    // heads fit in the first 8100 bytes. Only indexed media can need
-    // longer heads. Keep the high RAM entirely synchronous, one cycle.
+    // Heads past 8,192 bytes continue in a 48 KiB word RAM. Only indexed
+    // media can need them. Keep the high RAM entirely synchronous, one cycle.
     reg [31:0] upper[0:12287];
     reg [31:0] q;
     reg [23:0] gather;
     reg [1:0] lane;
     reg high;
-    wire legacy=catalog_bus[47];
-    wire [13:0] catalog_addr=catalog_bus[45:32];
-    wire [13:0] rd_idx=legacy ? catalog_addr : cursor[15:2]-14'd2048;
-    wire [13:0] wr_idx=legacy ? catalog_addr : written[15:2]-14'd2048;
+    wire [13:0] rd_idx=cursor[15:2]-14'd2048;
+    wire [13:0] wr_idx=written[15:2]-14'd2048;
     wire push=capture && !complete;
     wire [7:0] sample_byte=high ? q[lane*8+:8] : low_byte;
-    assign catalog_q=q;
     always @(posedge clk) begin
         if(push) gather<={data,gather[23:8]};
-        if(legacy ? catalog_bus[46] : (push && written>=8192 && &written[1:0]))
-            upper[wr_idx]<=legacy ? catalog_bus[31:0] : {data,gather};
-        if(legacy || (fetch && cursor>=8192)) q<=upper[rd_idx];
+        if(push && written>=8192 && &written[1:0]) upper[wr_idx]<={data,gather};
+        if(fetch && cursor>=8192) q<=upper[rd_idx];
         if(fetch) begin
             high<=cursor>=8192;
             lane<=cursor[1:0];

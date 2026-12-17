@@ -3,7 +3,6 @@
 module cps_slot_unit #(
     parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
 )(
-    output wire [47:0] catalog_bus, input wire [31:0] catalog_q,
     input wire clk, game_reset, native_ready, paused,
     input wire probe_cs, port_cs, word_cycle, input wire [4:1] port_addr,
     output wire override_read, output wire [15:0] reply,
