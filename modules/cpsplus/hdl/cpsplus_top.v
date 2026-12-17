@@ -26,7 +26,19 @@
 module cpsplus_top #(parameter
     TRIG_AW   = 13,
     TRIG_ROWS = 4608,
+`ifdef CPSPLUS_TRK2048
+    // 2,048-track index (2**11 entries x 32 B = 64 KB BRAM); the same
+    // TRK_AW-derived widths in cpsplus_ddr, and the trigger row's 12-bit
+    // track field and the 12-bit event path span it.
+    TRK_AW    = 11
+`elsif CPSPLUS_TRK1024
+    // 1,024-track index (2**10 entries x 32 B = 32 KB BRAM); every width
+    // that depends on the track count in cpsplus_ddr follows TRK_AW, and the
+    // trigger row's 12-bit track field already spans it.
+    TRK_AW    = 10
+`else
     TRK_AW    = 7
+`endif
 )(
     input             rst,
     input             clk,
@@ -51,6 +63,10 @@ module cpsplus_top #(parameter
 
     // control / status
     input      [31:0] base_addr,     // pack / MRA image DDR byte address
+`ifdef CPSPLUS_EXTENT
+    input             extent_valid,
+    input      [31:0] extent_bytes,
+`endif
     input             base_indirect, // 1 = image base + header bytes 8-9
     input             osd_en,
     input             boot_go,       // pulse after ROM load / pack switch
@@ -97,7 +113,7 @@ wire [TRIG_AW-1:0] trig_addr;
 wire [31:0] trig_data;
 
 // ddr <-> player
-wire        pl_start, pl_stop;
+wire        pl_start, pl_stop, pl_hold;
 wire [31:0] trk_addr, trk_len, trk_lstart, trk_lend;
 wire [31:0] trk_lstart_smp, trk_lend_smp;
 wire        trk_xfade_en;
@@ -171,6 +187,10 @@ cpsplus_ddr #(
     .clk            ( clk            ),
     .base_addr      ( base_addr      ),
     .base_indirect  ( base_indirect  ),
+`ifdef CPSPLUS_EXTENT
+    .extent_valid   ( extent_valid   ),
+    .extent_bytes   ( extent_bytes   ),
+`endif
     .osd_en         ( osd_en         ),
     .boot_go        ( boot_go        ),
     .ready          ( ready          ),
@@ -190,6 +210,7 @@ cpsplus_ddr #(
     .trig_data      ( trig_data      ),
     .pl_start       ( pl_start       ),
     .pl_stop        ( pl_stop        ),
+    .pl_hold        ( pl_hold        ),
     .trk_addr       ( trk_addr       ),
     .trk_len        ( trk_len        ),
     .trk_lstart     ( trk_lstart     ),
@@ -234,7 +255,7 @@ cpsplus_player u_player (
     .cen_frame      ( cen_frame     ),
     .start          ( pl_start      ),
     .stop           ( pl_stop       ),
-    .osd_pause      ( osd_pause     ),
+    .osd_pause      ( osd_pause | pl_hold ),
     .trk_addr       ( trk_addr      ),
     .trk_len        ( trk_len       ),
     .trk_loop_start ( trk_lstart    ),
