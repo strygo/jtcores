@@ -240,24 +240,28 @@ wire normal = !init && !rfshing && !prog_en;
 wire sel_rf = !init && rfshing;
 wire sel_pg = !init && !rfshing && prog_en;
 wire sel_3 = normal && bg[3];
-wire sel_2 = normal && !bg[3] && bg[2];
-wire sel_1 = normal && !(|bg[3:2]) && bg[1];
+wire sel_2 = normal && bg[2];
+wire sel_1 = normal && bg[1];
 wire sel_0 = normal && !(|bg[3:1]);
 wire [10:0] pin_lo =
     ({11{init}}   & init_a[10:0]) | ({11{sel_rf}} & rfsh_a[10:0]) |
     ({11{sel_pg}} & pre_a[10:0])  | ({11{sel_3}}  & bx3_a[10:0])  |
     ({11{sel_2}}  & bx2_a[10:0])  | ({11{sel_1}}  & bx1_a[10:0])  |
     ({11{sel_0}}  & bx0_a[10:0]);
-// DQM shares A12/A11. Gate each row locally with its own ACT decode.
+// The arbiter grants at most one bank. Each bank already qualifies ACT
+// with that grant. Avoid selecting ACT a second time on the DQM path.
+wire init_row = init   && init_cmd==CMD_ACTIVE;
+wire rf_row   = sel_rf && rfsh_cmd==CMD_ACTIVE;
+wire pg_row   = sel_pg && pre_cmd==CMD_ACTIVE;
+wire pin_act  = init_row || rf_row || pg_row ||
+                (normal && (bx0_act || bx1_act || bx2_act || bx3_act));
+wire [1:0] bank_row =
+    ({2{bx3_act}} & bx3_a[12:11]) | ({2{bx2_act}} & bx2_a[12:11]) |
+    ({2{bx1_act}} & bx1_a[12:11]) | ({2{bx0_act}} & bx0_a[12:11]);
 wire [1:0] pin_hi =
-    ({2{init   && init_cmd==CMD_ACTIVE}} & init_a[12:11]) |
-    ({2{sel_rf && rfsh_cmd==CMD_ACTIVE}} & rfsh_a[12:11]) |
-    ({2{sel_pg && pre_cmd==CMD_ACTIVE}}  & pre_a[12:11]) |
-    ({2{sel_3  && bx3_act}} & bx3_a[12:11]) |
-    ({2{sel_2  && bx2_act}} & bx2_a[12:11]) |
-    ({2{sel_1  && bx1_act}} & bx1_a[12:11]) |
-    ({2{sel_0  && bx0_act}} & bx0_a[12:11]) |
-    ({2{!next_is_act && wr_cycle}} & mask_mux);
+    ({2{init_row}} & init_a[12:11]) | ({2{rf_row}} & rfsh_a[12:11]) |
+    ({2{pg_row}} & pre_a[12:11]) | ({2{normal}} & bank_row) |
+    ({2{!pin_act && wr_cycle}} & mask_mux);
 `endif
 
 assign prio     = prio_lfsr[1:0];
