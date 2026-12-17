@@ -61,7 +61,7 @@ module cps_slot_disk #(
     reg [3:0] binding, policy_id;
     reg [31:0] approved_routes;
     cps_device_binding device(.layout64(layout64),.layout128(layout128),
-        .sound_sum(~sound_crc),.board_sum(~board_crc),.board_n(board_n),
+        .sound_sum(~sound_crc),.board_n(board_n),
         .contract(contract),.extended(extended),.binding(decoded_binding),.policy_id(decoded_policy),
         .routes(decoded_routes),.stock_gain(decoded_gain));
     // The 16-byte contract precedes eight bytes of identity. Decode it

@@ -1,6 +1,6 @@
 // CPSM 4 board and descriptor bindings, and the stock media routes.
 module cps_device_binding(
-    input wire [31:0] layout64, layout128, sound_sum, board_sum,
+    input wire [31:0] layout64, layout128, sound_sum,
     input wire [26:0] board_n, input wire [127:0] contract,
     output wire extended, output reg [3:0] binding, policy_id, output reg [31:0] routes, output reg [16:0] stock_gain
 );
@@ -33,9 +33,9 @@ module cps_device_binding(
            contract==128'h000001000000000a000108044d535043) begin binding=4'd8; policy_id=4'd0; routes=32'h00000000; end
         if(board_n==27'd46407744 && layout64==32'ha494d3c5 && sound_sum==32'hdc2e0e33 &&
            contract==128'h000001000000000b000108044d535043) begin binding=4'd8; policy_id=4'd0; routes=32'h00000000; end
-        if(board_n==27'd109322368 && layout128==32'h991698b9 && sound_sum==32'h5a7a13ca && board_sum==32'h0654a4aa &&
+        if(board_n==27'd109322368 && layout128==32'h991698b9 && sound_sum==32'h5a7a13ca &&
            contract==128'h000001000000000c010109044d535043) begin binding=4'd9; policy_id=4'd0; routes=32'h1f2817a3; end
-        if(board_n==27'd109322368 && layout128==32'h991698b9 && sound_sum==32'h5a7a13ca && board_sum==32'hc0391bf0 &&
+        if(board_n==27'd109322368 && layout128==32'h991698b9 && sound_sum==32'h5a7a13ca &&
            contract==128'h000001000000000d01010a044d535043) begin binding=4'd10; policy_id=4'd0; routes=32'hca0d4296; end
         if(board_n==27'd92545152 && layout128==32'h3bb90bc3 && sound_sum==32'h3668bb9f &&
            contract==128'h0000010000030801000301044d535043) begin binding=4'd1; policy_id=4'd1; routes=32'h00000000; end
