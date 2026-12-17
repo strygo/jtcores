@@ -130,7 +130,7 @@ wire mute_read, slot_gain; wire [15:0] slot_ix;
 cps_slot_writer u_slot_writer(
     .clk(clk48),.reset(rst),.replace_music(slot_replace),.z80_bus(main_busn),
     .m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),.address(A),.override_read(mute_read),
-    .stock_gain(stock_gain),.profile(slot_profile),.ix(slot_ix),.value(bus_din),.suppress_gain(slot_gain));
+    .stock_gain(stock_gain),.profile(slot_profile),.ix(slot_ix),.value(cpu_dout),.suppress_gain(slot_gain));
 assign      dsp_rdy_n = ~(dsp_irq | dsp_iack);
 assign      dsp_doen  = 1; // ignored by dsp16
 

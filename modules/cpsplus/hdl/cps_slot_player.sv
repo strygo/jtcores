@@ -357,7 +357,7 @@ always @(posedge clk) begin
 end
 
 // ------------------------------------------------------------ ADX codec ----
-cpsplus_adx u_adx(
+cps_slot_adx u_adx(
     .rst        ( rst                   ),
     .clk        ( clk                   ),
     .clr        ( init_go               ),
@@ -872,7 +872,7 @@ module cps_early_head(
             if(take) get<=get+1'b1;
         end
     end
-    cpsplus_adx decode(.clk(clk),.rst(reset),.clr(rewind),.stereo(1'b1),
+    cps_slot_adx decode(.clk(clk),.rst(reset),.clr(rewind),.stereo(1'b1),
         .c1(c1),.c2(c2),.din(sample_byte),.din_valid(send),.din_ready(ready),
         .pcm_l(left),.pcm_r(right),.pcm_valid(valid),.pcm_ready(space),
         .hist_in(initial_history),.hist_load(reload),.hist_out(),.busy(),.eof());
@@ -926,4 +926,186 @@ module cps_weight_eval(
         h0<=$signed(c[35:0])+$signed({{6{p1[38]}},p1[38:8]});
         weight<=rounded[35:20];
     end
+endmodule
+
+/* CPS+ — CRI ADX frame decoder.
+
+    Decodes header-stripped ADX frame streams as stored in .cpk packs
+    (PACK_FORMAT.md §Binary layout v0): 18-byte frames = 2-byte big-endian
+    scale + 16 nibble bytes = 32 samples per channel; stereo streams
+    interleave one L frame then one R frame (36-byte frame group).
+
+    Arithmetic is the ffmpeg convention, matched bit-exactly against
+    pack/adxcodec.py py_decode (scale, NOT scale+1; see adxcodec.py notes):
+
+        d    = nibble, signed 4-bit (high nibble of each byte first)
+        s0   = d*scale + ((c1*s1 + c2*s2) >>> 12)      // one shift, on the sum
+        s1'  = clip16(s0);  s2' = s1                   // both taps post-clip
+        out  = clip16(s0)
+
+    Predictor coefficients c1/c2 come precomputed from the pack track index
+    (ffmpeg lrint variants) — this module never parses stream headers.
+
+    Predictor history is exposed for the player's loop snapshot/restore:
+    hist_out is the running {s1_l,s2_l,s1_r,s2_r}; pulsing hist_load while
+    !busy overwrites it with hist_in.  A frame whose scale word has the MSB
+    set (CRI EOF frame — packs are validated not to contain them) is
+    consumed without emitting samples and flagged on `eof`.
+
+    A stereo group takes 36 input clocks and at least 5 clocks per pair.
+*/
+
+module cps_slot_adx(
+    input                    rst,
+    input                    clk,
+    input                    clr,       // sync clear: history + frame assembly
+    input                    stereo,    // 0 = mono (pcm_r mirrors pcm_l)
+    input  signed [15:0]     c1,        // predictor coefficients (track index)
+    input  signed [15:0]     c2,
+    // header-stripped ADX frame byte stream
+    input         [ 7:0]     din,
+    input                    din_valid,
+    output                   din_ready,
+    // decoded PCM sample pairs
+    output reg signed [15:0] pcm_l,
+    output reg signed [15:0] pcm_r,
+    output                   pcm_valid,
+    input                    pcm_ready,
+    // predictor history snapshot/restore (loop support)
+    output        [63:0]     hist_out,  // {s1_l, s2_l, s1_r, s2_r}
+    input         [63:0]     hist_in,
+    input                    hist_load, // assert only while !busy
+    output                   busy,      // frame group in flight
+    output reg               eof        // EOF frame consumed (1-clk pulse)
+);
+
+// Pipeline products, prediction and clipping. Overlap L/R work to
+// preserve stereo FIFO, memory request and sample timing.
+localparam [2:0] COLLECT = 3'd0,
+                 CALC_L  = 3'd1,
+                 CALC_L2 = 3'd2,
+                 CALC_R  = 3'd3,
+                 CALC_R2 = 3'd4,
+                 OUT     = 3'd5;
+
+reg  [2:0] st;
+reg signed [31:0] p1_q, p2_q;   // stage-A product registers
+reg signed [21:0] resid_q;      // stage-A residual register
+reg  [5:0] cnt;                 // bytes collected in the current group
+reg  [4:0] smp;                 // sample index within the frame, 0..31
+reg  [7:0] fbuf[0:35];          // one frame group: L frame (+ R frame)
+
+reg  signed [15:0] s1_l, s2_l, s1_r, s2_r;
+
+wire [5:0] fg_bytes = stereo ? 6'd36 : 6'd18;
+wire       last_byte = (cnt == fg_bytes-6'd1);
+// scale MSB set = CRI EOF/dummy frame (either channel)
+wire       eof_grp = fbuf[0][7] | (stereo & fbuf[18][7]);
+
+assign din_ready = (st == COLLECT);
+assign pcm_valid = (st == OUT);
+assign busy      = (st != COLLECT) || (cnt != 6'd0);
+assign hist_out  = {s1_l, s2_l, s1_r, s2_r};
+
+// ------------------------------------------------------------- datapath ----
+wire               ch_r    = (st == CALC_L2);
+wire        [15:0] scale   = ch_r ? {fbuf[18], fbuf[19]} : {fbuf[0], fbuf[1]};
+wire        [ 5:0] nib_idx = (ch_r ? 6'd20 : 6'd2) + {2'd0, smp[4:1]};
+wire        [ 7:0] nib_b   = fbuf[nib_idx];
+wire        [ 3:0] nib     = smp[0] ? nib_b[3:0] : nib_b[7:4]; // high first
+wire signed [ 4:0] d       = {nib[3], nib};                    // sign extend
+wire signed [15:0] s1_sel  = ch_r ? s1_r : s1_l;
+wire signed [15:0] s2_sel  = ch_r ? s2_r : s2_l;
+
+// Stage A captures the left products then the right products.
+wire signed [31:0] p1      = c1 * s1_sel;
+wire signed [31:0] p2      = c2 * s2_sel;
+wire signed [21:0] resid   = d * $signed({1'b0, scale});
+reg signed [31:0] pred;
+reg signed [21:0] delayed_resid;
+wire signed [19:0] pshift  = pred[31:12];                      // >>> 12
+wire signed [22:0] s0      = delayed_resid + pshift;
+wire signed [15:0] s0_clip = (s0 > 23'sd32767)  ? 16'sh7fff :
+                             (s0 < -23'sd32768) ? 16'sh8000 : s0[15:0];
+
+// ------------------------------------------------------------------ FSM ----
+always @(posedge clk) begin
+    if (rst) begin
+        st   <= COLLECT;
+        cnt  <= 6'd0;
+        smp  <= 5'd0;
+        eof  <= 1'b0;
+        s1_l <= 16'd0; s2_l <= 16'd0;
+        s1_r <= 16'd0; s2_r <= 16'd0;
+    end else if (clr) begin
+        st   <= COLLECT;
+        cnt  <= 6'd0;
+        smp  <= 5'd0;
+        eof  <= 1'b0;
+        s1_l <= 16'd0; s2_l <= 16'd0;
+        s1_r <= 16'd0; s2_r <= 16'd0;
+    end else begin
+        eof <= 1'b0;
+        case (st)
+            COLLECT: if (din_valid) begin
+                fbuf[cnt] <= din;
+                if (last_byte) begin
+                    cnt <= 6'd0;
+                    // fbuf[0]/fbuf[18] were stored on earlier cycles; the
+                    // byte arriving now is never a scale byte
+                    if (eof_grp)
+                        eof <= 1'b1;      // consume group, emit nothing
+                    else begin
+                        st  <= CALC_L;
+                        smp <= 5'd0;
+                    end
+                end else
+                    cnt <= cnt + 6'd1;
+            end
+            CALC_L: begin                 // stage A: latch L products
+                p1_q <= p1; p2_q <= p2; resid_q <= resid;
+                st   <= CALC_L2;
+            end
+            CALC_L2: begin
+                pred <= p1_q + p2_q;
+                delayed_resid <= resid_q;
+                if (stereo) begin
+                    p1_q <= p1; p2_q <= p2; resid_q <= resid;
+                end
+                st <= CALC_R;
+            end
+            CALC_R: begin
+                pcm_l <= s0_clip;
+                s2_l <= s1_l;
+                s1_l <= s0_clip;
+                if (stereo) begin
+                    pred <= p1_q + p2_q;
+                    delayed_resid <= resid_q;
+                    st <= CALC_R2;
+                end else begin
+                    pcm_r <= s0_clip;
+                    st <= OUT;
+                end
+            end
+            CALC_R2: begin
+                pcm_r <= s0_clip;
+                s2_r  <= s1_r;
+                s1_r  <= s0_clip;
+                st    <= OUT;
+            end
+            OUT: if (pcm_ready) begin
+                if (smp == 5'd31)
+                    st <= COLLECT;
+                else begin
+                    smp <= smp + 5'd1;
+                    st  <= CALC_L;
+                end
+            end
+        endcase
+        // restore wins over any decode-state update; only legal while !busy
+        if (hist_load)
+            {s1_l, s2_l, s1_r, s2_r} <= hist_in;
+    end
+end
+
 endmodule

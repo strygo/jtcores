@@ -47,7 +47,9 @@ module cps_slot_disk #(
     wire [23:0] ids;
     wire [31:0] legacy_routes;
     reg [47:0] record_ids;
-    assign streaming=|record_ids;
+    // One admission-time reduction, never on the live cue path.
+    reg has_ids;
+    assign streaming=has_ids;
     wire [6:1] arrivals=mounted & ~mounted_d;
     cps_slot_bindings bindings(.board_n(board_n),.board_sum(~board_crc),
         .desc_n(desc_n),.desc_sum(~desc_crc),.hyper(hyper),.profile(match),.keys(ids),.legacy_routes(legacy_routes));
@@ -95,6 +97,8 @@ module cps_slot_disk #(
         (id2!=0 || id3==0) && id1!=id2 && id1!=id3 && (id2==0 || id2!=id3) &&
         units>=1 && units<=16 && (id2==0 || (units==1 && !contract[40])) &&
         contract[127:96]==~prefix_crc && board_n!=0 && identity=={~board_crc,5'b0,board_n};
+    wire [47:0] next_ids=device_match && binding==14 ? {contract[127:112],contract[95:64]} :
+        {24'd0,raw_match || device_match ? contract[87:64] : ids};
     assign raw=profile==15;
     assign locked=raw && contract[40];
     assign domain=contract[63:48];
@@ -204,7 +208,7 @@ module cps_slot_disk #(
             endcase
         end
         if(reset || fresh || catalog) begin
-            record_ids<=0; device_mode<=0; stock_driver<=0;
+            record_ids<=0; has_ids<=0; device_mode<=0; stock_driver<=0;
         end
         if(reset) begin
             board_n<=0; board_bad<=1; board_crc<='1; hyper<=0;
@@ -235,8 +239,8 @@ module cps_slot_disk #(
                 stock_driver<=!raw_match && device_match && binding==14 ? policy_id : 4'd0;
                 device_mode<=device_match;
                 profile<=raw_match ? 15 : device_match ? binding : match;
-                record_ids<=device_match && binding==14 ? {contract[127:112],contract[95:64]} :
-                    {24'd0,raw_match || device_match ? contract[87:64] : ids};
+                record_ids<=next_ids;
+                has_ids<=|next_ids;
                 armed<=raw_match || device_match || |match;
             end
         end

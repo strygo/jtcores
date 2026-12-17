@@ -40,7 +40,7 @@
     "modules/cpsplus/evolution-z80/patches/0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "modules/cpsplus/evolution-z80/patches/0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "modules/cpsplus/evolution-z80/patches/0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "9eb472990ee580ea7ec6b6515cfa714d723968c83f14cd80f316f6021092491f",
+    "modules/cpsplus/evolution-z80/patches/0024-shared-soundtrack-slots.patch": "a39c1e9648b97609a3d4cbedf0f16ae7236df392874eeb33a70c18449b5aa709",
     "modules/cpsplus/evolution-z80/preflight_validation.json": "61417bc81dcac4e91b9689391cca2700ba21027755b3b9fe350d21d4c1c33ef4",
     "modules/cpsplus/evolution-z80/source.json": "39beadd20463fe14c4809497a65b507efec8f53a5a578158f90b7c6b2f16c08a",
     "modules/cpsplus/evolution-z80/unified_validation.json": "65229b3ed07c323b1c6531c099fd422d5aeeb5a608a2c088fd3c718c4df8a45c",
@@ -82,7 +82,7 @@
     "0021-z80-program-1m.patch": "a395528f25dbe5e2b02e07714f4a2156ba0ea8850be0f823b6cce550006c4cea",
     "0022-cpsplus-track-index-1024.patch": "d41850f08bf079ffc05fccf6ac2c81e8588f38c47eb0abe8fc0b15d2b451dc84",
     "0023-cpsplus-track-index-2048.patch": "5d4e7122889a4ee1e8026e6919501a814624ea80f956ed9243776888f2e9899c",
-    "0024-shared-soundtrack-slots.patch": "9eb472990ee580ea7ec6b6515cfa714d723968c83f14cd80f316f6021092491f"
+    "0024-shared-soundtrack-slots.patch": "a39c1e9648b97609a3d4cbedf0f16ae7236df392874eeb33a70c18449b5aa709"
   },
   "private_use": "Experimental Shared CPS-2 slots. No public release or shared core update.",
   "program_mib_supported": [
@@ -97,7 +97,7 @@
     "cores/cps1/hdl/jtcps1_sdram.v": "e8dd81bb58fe5884f8796ad3bdf56bb5a8d3e154bf3bfb84549a97fc3676928e",
     "cores/cps1/hdl/jtcps1_tilemap.v": "398ac093188e45f66b857990ed75620cc8bbc1e6f517c638f7a4d60a6a52d8d9",
     "cores/cps1/hdl/jtcps1_video.v": "02a6ab97c6153156899b15410e18d41651018615b412a684979a6c7523d87ab5",
-    "cores/cps15/hdl/jtcps15_sound.v": "7f56d81959747e4d9b877d9ab002e612f84cdab8e41d06eab89a3b5ea8d60656",
+    "cores/cps15/hdl/jtcps15_sound.v": "2fd66d3e57f740c56c9de5bc4053862e2729b7703161c93a720577c894b33b87",
     "cores/cps2/cfg/files.yaml": "960ffa5099365dbde09f18d609164a944fa221d08fc8f470dc3e146383528427",
     "cores/cps2/hdl/jtcps2_dec_ctrl.v": "d693889e5799afe7172708f85fc3635885fb1d17fd5d64d499b9e685e87eaa78",
     "cores/cps2/hdl/jtcps2_game.v": "28f05057bf4090b3e2e8a8f0788fc3adc3a0571af31d359e19eddaf682897535",
@@ -110,9 +110,9 @@
     "modules/cpsplus/hdl/cps_slot_cache.sv": "1f33fc7c3cca443876525595d7017623593ad4c940f1e88226b2ba09d9a85e98",
     "modules/cpsplus/hdl/cps_slot_control.sv": "9c9df6a554b3bb9c4ea444a9acd799d454976b8af625460ae60ae23d752aecd6",
     "modules/cpsplus/hdl/cps_slot_direct.sv": "c625aa096f2793303ced5ab0025a94a1e1db02366f5ba2b28d99cce913ec7bfe",
-    "modules/cpsplus/hdl/cps_slot_disk.sv": "0df03d236200877634ecf2c647bd940aa04ae4e3bd1bae2396ba27530ff3367b",
+    "modules/cpsplus/hdl/cps_slot_disk.sv": "1dad0aff4f54da32abf0de9ad7162a888d0bfa64c17517f530aecc26c5dff0e0",
     "modules/cpsplus/hdl/cps_slot_menu.sv": "5ec05d853104f59e52b184cfc39a5d932938d83ab3a0f3d67eaa1e04e75c493d",
-    "modules/cpsplus/hdl/cps_slot_player.sv": "9a6d69f28ca75428db3e6486822ad6de28820f6fbeb27611e800d2de8e91919d",
+    "modules/cpsplus/hdl/cps_slot_player.sv": "90b58e8bb4217b74fa773825a7256cc2f9d8e3dd19b0332816320f6667310416",
     "modules/cpsplus/hdl/cps_slot_position.sv": "940107b71546e889cadfdac56b5b68d398197b60def048f4ab38d79fa3db4d96",
     "modules/cpsplus/hdl/cps_slot_stream.sv": "6befbb7f7f6f036723e327f1fcdd0f8c23c0a058c83c150fb46879b1a11be030",
     "modules/cpsplus/hdl/cps_slot_unit.sv": "8554536aa75d869f11704dab4c91fd4522d59a9fa7896dd0cc29bf2634409798",
