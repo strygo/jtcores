@@ -10,7 +10,7 @@ module cps_early_unit #(parameter bit QSOUND=0)(
     input wire legacy_gate, legacy_playing, input wire [7:0] legacy_idle,
     input wire [15:0] legacy_rate,
     input wire signed [15:0] legacy_l, legacy_r,
-    output wire armed, hold, gate, playing, output wire [7:0] idle,
+    output wire [2:0] driver, output wire replace_music, armed, hold, gate, playing, output wire [7:0] idle,
     output wire [15:0] rate, output wire signed [15:0] audio_l, audio_r
 );
     reg powerup=1;
@@ -28,6 +28,7 @@ module cps_early_unit #(parameter bit QSOUND=0)(
     wire [3:0] profile;
     wire [39:0] ids;
     wire [2:0] active, choice;
+    wire live=|driver;
     wire stream_playing, sample_vld, stream_gate;
     wire [15:0] stream_rate;
     wire signed [15:0] left, right;
@@ -38,6 +39,7 @@ module cps_early_unit #(parameter bit QSOUND=0)(
     cps_early_menu menu(.enabled(armed && !hold),.first_id(ids[7:0]),.*);
     cps_early_stream stream(.audio_l(left),.audio_r(right),.rate(stream_rate),
         .gate(stream_gate),.playing(stream_playing),.native_latch(),.idle(stream_idle),.*);
+    assign replace_music=armed && live && !hold && !reset && stream_playing;
     assign gate=armed ? stream_gate : legacy_gate;
     assign idle=armed ? stream_idle : legacy_idle;
     assign playing=armed ? stream_playing : legacy_playing;

@@ -1,5 +1,20 @@
 module cps_early_bindings(input wire [26:0] count,
-    input wire [31:0] layout, sound, input wire [127:0] contract, output wire known);
+    input wire [31:0] layout, sound, input wire [127:0] contract,
+    output wire known, output reg [2:0] driver);
+    always @* case(sound)
+        32'h08f6b60e: driver=3'd1;
+        32'ha4823a1b: driver=3'd1;
+        32'h698e8b58: driver=3'd1;
+        32'h4d4255b7: driver=3'd1;
+        32'he21a03c4: driver=3'd1;
+        32'hf3dd1367: driver=3'd2;
+        32'h08d63519: driver=3'd2;
+        32'h3692f6e5: driver=3'd2;
+        32'h59df2a63: driver=3'd2;
+        32'hb8367eb5: driver=3'd3;
+        32'h57b29519: driver=3'd4;
+        default: driver=0;
+    endcase
     assign known=
         (count==27'd3473472 && layout==32'h32390b55 && sound==32'h57b29519 && contract==128'h000001000000001a00010d044d535043) ||
         (count==27'd3473472 && layout==32'hb9780006 && sound==32'hf3dd1367 && contract==128'h000001000000002000010d044d535043) ||

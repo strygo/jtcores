@@ -17,6 +17,9 @@
     Date: 19-9-2020 */
 
 module jtcps15_sound(
+`ifdef CPSPLUS
+    input replace_music,
+`endif
     input             rst,
     input             clk96,
     input             clk48,
@@ -226,7 +229,12 @@ always @(posedge clk48, posedge rst) begin
             case( A[2:0] )
                 0: cpu2dsp[15: 8] <= bus_din; // data word MSB
                 1: cpu2dsp[ 7: 0] <= bus_din; // data word LSB
-                2: cpu2dsp[23:16] <= bus_din; // address
+                2: begin
+                    cpu2dsp[23:16] <= bus_din;
+`ifdef CPSPLUS
+                    if(suppress_gain) cpu2dsp[15:0] <= 0;
+`endif
+                end
                 default:;
             endcase // A[2:0]
         end
@@ -290,7 +298,17 @@ jtframe_kabuki #(LATCH) u_kabuki(
     .dout       ( dec_dout    )
 );
 
+`ifdef CPSPLUS
+wire [31:0] slot_ix;
+wire suppress_gain;
+cps_early_gain u_gain(.clk(clk48),.reset(rst),.replace_music(replace_music),
+    .z80_bus(main_busn),.m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),
+    .address(A),.ix(slot_ix[15:0]),.value(bus_din),.suppress_gain(suppress_gain));
+`endif
 jtframe_z80_romwait u_cpu(
+`ifdef CPSPLUS
+    .slot_ix(slot_ix),
+`endif
     .rst_n      ( rstn        ),
     .clk        ( clk48       ),
     .cen        ( cen_extra   ),

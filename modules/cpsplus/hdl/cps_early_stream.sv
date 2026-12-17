@@ -3,7 +3,7 @@
 module cps_early_stream #(
     parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
 )(
-    input wire clk, powerup, reset, armed, qsound, input wire [3:0] profile,
+    input wire clk, powerup, reset, armed, qsound, live, input wire [3:0] profile,
     input wire [39:0] ids, input wire [4:0] mounted, ack,
     input wire [63:0] size, input wire wr, input wire [13:0] addr, input wire [7:0] data,
     output wire [4:0] rd, output wire [31:0] lba, output wire [5:0] blocks,
@@ -33,20 +33,30 @@ module cps_early_stream #(
     reg [2:0] routed;
     wire [7:0] available={2'b0,present,1'b0};
     wire transport_reset=powerup || reset || !armed || hold;
-    wire [2:0] selected=choice!=0 ? choice : routed;
+    // On split music/effect drivers the native sequencer always runs.
+    // Keep listening even on Original, using the first available slot's
+    // controls. A cue can be recorded on only one of the mounted disks.
+    wire [2:0] monitor=present[0] ? 1 : present[1] ? 2 : present[2] ? 3 : present[3] ? 4 : 5;
+    wire [2:0] selected=choice!=0 ? choice : live ? monitor : routed;
+    wire replay_loop, any_song;
+    wire song=live ? issue && (qsound ? lookup[15:8]==0 : lookup[7:0]<240) && any_song : play;
+    // A suppress-only row can be the native song following an earlier
+    // lead-in. Preserve that recording, but never invent a start.
+    wire continuation=live && action==3'b100 && routed==choice;
+    wire release_native=live && (choice==0 || (routed!=choice && !replay_action[0]));
     wire enabled=choice!=0 && admitted && !transport_reset;
-    wire replay=enabled && routed!=choice && available[routed] && suppressed &&
-        !finished && !play && !stop && !fade && replay_action[2] && replay_action[0];
+    wire replay=enabled && routed!=choice && (live ? replay_loop : available[routed]) &&
+        suppressed && !finished && !song && !stop && !fade && replay_action[2] && replay_action[0];
     wire start=(enabled && play) || replay;
     wire [2:0] route=start ? choice : routed;
     wire [7:0] cue=lookup[7:0];
     cps_early_disk #(.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) disk(
-        .reset(powerup),.choice(selected),.read_replay(!play),.*);
+        .reset(powerup),.choice(selected),.read_replay(!song),.*);
     cps_early_bus commands(.reset(transport_reset),.addr(bus_addr),.data(bus_data),
         .gate(suppress),.native_latch(),.*);
     // The latch may sit unchanged for many frames. Keep the decision made
     // at its accepted edge, even if the user changes the menu meanwhile.
-    assign gate=qsound || issue ? enabled && suppress :
+    assign gate=live ? 1'b0 : qsound || issue ? enabled && suppress :
         !transport_reset && admitted && latched_gate && latch==cue;
     assign native_latch=gate && !qsound ? idle : latch;
     always @(posedge clk) begin
@@ -54,12 +64,14 @@ module cps_early_stream #(
         else if(issue) latched_gate<=enabled && suppress;
         if(transport_reset || stop) begin
             routed<=0; suppressed<=0;
-        end else if(start) begin
-            routed<=choice;
-            if(!replay) begin replay_cue<=cue; suppressed<=suppress; end
-        end else if(play || finished || !available[routed]) begin
+        end else if(song) begin
+            replay_cue<=cue; suppressed<=live || suppress;
+            routed<=enabled && (play || continuation) ? choice : 0;
+        end else if(finished || (!live && !available[routed])) begin
             routed<=0; suppressed<=0;
         end else if(fade) suppressed<=0;
+        else if(replay) routed<=choice;
+        else if(release_native) routed<=0;
     end
     // A posted play takes priority over a menu replay. Capture its slot,
     // tail and controls with the RAM address, before the next bus change.
@@ -69,7 +81,8 @@ module cps_early_stream #(
     always @(posedge clk) begin
         next_route<=route;
         next_start<=start && !transport_reset;
-        next_halt<=transport_reset || stop || route==0 || (play && !enabled);
+        next_halt<=transport_reset || stop || route==0 || (song && (!(play || continuation) || !enabled)) ||
+                   (release_native && !start);
         next_tail<=tail;
         next_fade<=fade && !transport_reset;
         next_level<=level;

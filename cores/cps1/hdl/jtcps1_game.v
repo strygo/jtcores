@@ -84,6 +84,8 @@ assign clk_gfx  = clk;
 assign rst_gfx  = rst;
 
 wire early_hold;
+wire early_replace;
+wire [2:0] early_driver;
 `ifndef CPSPLUS
 assign early_hold=1'b0;
 `endif
@@ -326,6 +328,9 @@ always @(posedge clk) begin
 end
 /* verilator tracing_off */
 jtcps1_sound u_sound(
+`ifdef CPSPLUS
+    .replace_music(early_replace), .driver(early_driver),
+`endif
     .rst            ( rst_snd[3]    ),
     .clk            ( clk48         ),
 
@@ -464,7 +469,7 @@ cps_early_unit #(.QSOUND(1'b0)) u_early(
     .dsn(2'b11), .bus_addr(23'd0), .bus_data(8'd0), .idle(cpsp_idle),
     .legacy_gate(legacy_gate), .legacy_idle(legacy_idle), .legacy_playing(legacy_playing),
     .legacy_rate(legacy_rate), .legacy_l(legacy_l), .legacy_r(legacy_r),
-    .armed(early_armed), .hold(early_hold), .gate(cpsp_sub), .playing(cpsp_playing),
+    .replace_music(early_replace), .driver(early_driver), .armed(early_armed), .hold(early_hold), .gate(cpsp_sub), .playing(cpsp_playing),
     .rate(cpsp_rate), .audio_l(cpsp_l), .audio_r(cpsp_r)
 );
 cpsplus_cps1_top u_cpsplus(

@@ -113,6 +113,8 @@ assign clk_gfx = clk;
 assign rst_gfx = rst;
 
 wire early_hold;
+wire early_replace;
+wire [2:0] early_driver;
 `ifndef CPSPLUS
 assign early_hold=1'b0;
 `endif
@@ -300,6 +302,9 @@ jtcps1_video #(REGSIZE) u_video(
 );
 
 jtcps15_sound u_sound(
+`ifdef CPSPLUS
+    .replace_music(early_replace),
+`endif
     .rst        ( rst               ),
     .clk48      ( clk48             ),
     .clk96      ( clk               ),
@@ -436,7 +441,7 @@ cps_early_unit #(.QSOUND(1'b1)) u_early(
     .dsn(dsn), .bus_addr(main2qs_addr), .bus_data(main_dout[7:0]), .idle(),
     .legacy_gate(legacy_gate), .legacy_idle(legacy_idle), .legacy_playing(legacy_playing),
     .legacy_rate(legacy_rate), .legacy_l(legacy_l), .legacy_r(legacy_r),
-    .armed(early_armed), .hold(early_hold), .gate(trig_gate), .playing(cpsp_playing),
+    .replace_music(early_replace), .driver(early_driver), .armed(early_armed), .hold(early_hold), .gate(trig_gate), .playing(cpsp_playing),
     .rate(cpsp_rate), .audio_l(cpsp_l), .audio_r(cpsp_r)
 );
 cpsplus_top u_cpsplus(

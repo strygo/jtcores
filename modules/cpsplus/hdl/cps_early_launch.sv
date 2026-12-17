@@ -4,7 +4,7 @@ module cps_early_launch(
     input wire clk, powerup, qsound,
     input wire rom_wr, input wire [26:0] rom_addr, input wire [7:0] rom_data,
     input wire catalog, cat_wr, input wire [26:0] cat_addr, input wire [7:0] cat_data,
-    output reg armed, output reg [3:0] profile, output reg [39:0] ids
+    output reg armed, output reg [2:0] driver, output reg [3:0] profile, output reg [39:0] ids
 );
     function automatic [31:0] crc(input [31:0] prev, input [7:0] b);
         integer i;
@@ -24,15 +24,16 @@ module cps_early_launch(
     wire [31:0] step=crc(sum,rom_data);
     wire [127:0] contract=desc[127:0];
     wire known;
+    wire [2:0] decoded;
     cps_early_bindings bindings(.count(count),.layout(header_sum),.sound(~z80_sum),
-        .contract(contract),.known(known));
+        .contract(contract),.known(known),.driver(decoded));
     always @(posedge clk) begin
         if(powerup) begin
             count<=0; sum<='1; length<=0; bad<=1; invalid<=1; sending<=0;
-            armed<=0; ids<=0; profile<=0;
+            driver<=0; armed<=0; ids<=0; profile<=0;
         end else begin
             sending<=catalog;
-            if(rom_wr || catalog) begin armed<=0; ids<=0; profile<=0; end
+            if(rom_wr || catalog) begin driver<=0; armed<=0; ids<=0; profile<=0; end
             if(rom_wr) begin
                 if(rom_addr==0) begin
                     bad<=0; sum<=crc(32'hffffffff,rom_data); count<=1;
@@ -68,7 +69,7 @@ module cps_early_launch(
                 contract[47:40]==(qsound ? 8'd14 : 8'd13)) begin
                 ids<={contract[119:112],contract[95:64]};
                 profile<=contract[43:40];
-                armed<=1;
+                driver<=decoded; armed<=1;
             end
         end
     end

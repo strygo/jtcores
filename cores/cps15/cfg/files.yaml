@@ -16,6 +16,7 @@ cpsplus:
       - cps_early_bindings.sv
       - cps_early_bus.sv
       - cps_early_disk.sv
+      - cps_early_gain.sv
       - cps_early_head.sv
       - cps_early_launch.sv
       - cps_early_menu.sv
@@ -24,6 +25,7 @@ cpsplus:
       - cps_early_policy.sv
       - cps_early_stream.sv
       - cps_early_unit.sv
+      - cps_early_voices.sv
       - cps_early_weights.sv
       - cps_slot_cache.sv
       - cps_slot_position.sv
