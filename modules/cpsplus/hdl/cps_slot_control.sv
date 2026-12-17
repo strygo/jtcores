@@ -5,7 +5,7 @@ module cps_slot_control(
     input wire cs, rnw, input wire [1:0] dsn, input wire [23:1] addr, input wire [7:0] data,
     input wire [12:0] music_policy,
     input wire [3:0] stock_driver, input wire streaming, expanded, input wire [6:1] present, input wire [3:0] profile, input wire [6:0] buttons,
-    input wire takeover, bridge_stop, input wire [255:0] ff_play, input wire [2:0] cue_action, input wire [127:0] controls,
+    input wire [255:0] ff_play, input wire [2:0] cue_action, input wire [127:0] controls,
     output reg [15:0] cmd, output wire issue, gate, output wire [7:0] sound_data,
     input wire select_key, input wire [1:0] choice,
     output reg [2:0] active, requested, output reg [2:0] target, output reg [11:0] cue,
@@ -70,29 +70,22 @@ module cps_slot_control(
                 if(cmd==controls[n*32+:16]) verb=controls[n*32+16+:16];
     end
     wire automatic_play=event_action[1];
-    wire play=issue && ((strider && route && (active[0] || takeover) &&
+    wire play=issue && ((strider && route && active[0] &&
                        present[1] && ff_play[cmd[7:0]]) || song || alias_cue || automatic_play ||
-                       (ff && custom && (active[0] || takeover) && ff_play[cmd[7:0]]));
-    wire halt=issue && ((strider && ((takeover && !route) || cmd==16'hf0 || cmd==16'hf1 ||
+                       (ff && custom && active[0] && ff_play[cmd[7:0]]));
+    wire halt=issue && ((strider && (cmd==16'hf0 || cmd==16'hf1 ||
                        cmd==23 || cmd==32 || cmd==34 || cmd==35)) || release_row || event_action[2] || verb==2 ||
-                       (!use_map && (cmd==16'hff00 || cmd==16'hff05)) ||
-                       (ff && takeover && !custom));
+                       (!use_map && (cmd==16'hff00 || cmd==16'hff05)));
     wire pause_now=issue && (use_map ? verb==15 : cmd==(strider ? 16'hf2 : 16'hff0e));
     wire resume_now=issue && (use_map ? verb==7 : cmd==(strider ? 16'hf3 : 16'hff0f));
     wire fade_now=issue && (use_map ? verb==4 : (strider && cmd==16'hfc) ||
                           (!stock && profile>=11 && (cmd==16'hff07 || cmd==16'hff06)));
-    // During a confirmed FFEX native-to-CD replay the board receives its
-    // own FF05 in the existing post slot. The observer still sees the cue.
-    assign sound_data=bridge_stop && bus && addr[4:1]==0 && data==1 ? 8'hff :
-                      bridge_stop && bus && addr[4:1]==1 ? 8'h05 : data;
-    reg pass_post;
-    assign gate=!reset && hs && (event_action[0] || (ff && present[1] && custom &&
-                !(last_wr ? pass_post : takeover)));
+    assign sound_data=data;
+    assign gate=!reset && hs && (event_action[0] || (ff && present[1] && custom));
     wire lost=replacing && !mask[playing_key];
 
     always @(posedge clk) begin
         last_wr<=bus;
-        if(issue) pass_post<=takeover;
         prepare<=0; flush<=0; start<=0; stop<=0; fade<=0;
         if(reset) begin
             route<=0; state<=IDLE; active<=0; requested<=0; target<=0; playing_key<=0;
@@ -126,7 +119,6 @@ module cps_slot_control(
                 if(play) begin
                     cue<=alias_cue ? {4'd0,canonical} : cmd[11:0];
                     target<=profile>=8 && !stock ? 1 : mask[requested] ? requested : 0;
-                    if(replay && takeover) begin active<=1; requested<=1; end
                     // A Classic alias selects native playback. Retain the cue
                     // for a future switch without re-starting the recording.
                     switching<=0; state<=alias_cue ? IDLE : LOOK;

@@ -165,7 +165,7 @@ module cps_slot_map(
     input wire [13:0] addr, input wire [7:0] data,
     input wire [12:0] dest, input wire [127:0] value,
     input wire [11:0] lookup, output reg [2:0] cue_action,
-    output reg [255:0] ff_play, ff_loops,
+    output reg [255:0] ff_play,
     output reg [127:0] controls, output wire [31:0] route_sum
 );
     wire stock=profile==14;
@@ -173,7 +173,7 @@ module cps_slot_map(
     wire wide=profile==9 || profile==10;
     wire [2:0] action={value[121], |value[31:0], value[120]};
     reg [2:0] directory[0:4095];
-    reg pending, high, low;
+    reg pending, high;
     reg [7:0] index;
     reg route_pending;
     reg [2:0] staged;
@@ -188,22 +188,18 @@ module cps_slot_map(
         end
     endfunction
     always @(posedge clk) begin
-        // Write legacy catalogs as well. Their profile is known only at
-        // the end of the download, when the whole catalog CRC matches.
         if(table_wr && dest>=8 && dest<4104)
             directory[dest[11:0]-12'd8]<=action;
         cue_action<=directory[lookup];
 
-        // FFEX and Strider use separate banks for replay tickets.
+        // FFEX and Strider keep their play masks in separate banks.
         pending<=table_wr && (profile==13 ? dest>=8 && dest<264 : dest>=264 && dest<520);
         if(table_wr) begin
             index<=dest[7:0]-8'd8;
             high<=|value[31:0];
-            low<=|value[119:96];
         end
         if(pending) begin
             ff_play[index]<=high;
-            ff_loops[index]<=low;
         end
         route_pending<=(stock || companion) && table_wr && dest>=8 && dest<(stock ? 1544 : wide ? 3592 : 264);
         if(table_wr) staged<=action;

@@ -32,10 +32,10 @@ module cps_slot_unit #(
     wire [15:0] menu_result;
     wire [11:0] cue;
     wire [15:0] cmd;
-    wire route, issue, takeover, bridge_stop, entry_valid;
+    wire route, issue, entry_valid;
     reg [6:0] last_osd;
     wire [6:0] buttons=osd & ~last_osd;
-    wire [255:0] ff_play, ff_loops;
+    wire [255:0] ff_play;
     wire [127:0] controls;
     wire [2:0] cue_action;
     wire [12:0] music_policy;
@@ -61,10 +61,8 @@ module cps_slot_unit #(
         profile==7 ? 1 : profile==9 ? 5 : profile==10 ? 3 : 0;
     // Discovery and queries never claim the existing selector. Arbitrate
     // only a valid SELECT strobe, leaving the mailbox active on CPSM4.
-    // Game-owned cue handoffs finish with the existing replay ticket.
     wire replay=profile==8 || profile==13;
-    wire use_port=port_select && !replay;
-    wire [3:0] menu_buttons=replay && port_select ? (4'b1<<port_choice) : buttons[3:0];
+    wire use_port=port_select;
     assign choice=use_port ? port_choice : menu_choice;
     assign select_key=use_port ? port_select : menu_select;
     assign result=menu_result;
@@ -74,7 +72,7 @@ module cps_slot_unit #(
         .query_enabled(!replay),.select_key(port_select),.choice(port_choice),.*);
     cps_slot_disk #(.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) disk(
         .reset(powerup),.lookup(target),.applied_key(active),.query_data(dout),.addr(sd_addr),.*);
-    cps_slot_menu menu(.present(present[3:1]),.active(active[1:0]),.addr(ram_addr),.buttons(menu_buttons),.reset(reset),
+    cps_slot_menu menu(.present(present[3:1]),.active(active[1:0]),.addr(ram_addr),.reset(reset),
         .choice(menu_choice),.select_key(menu_select),.result(menu_result),.*);
     cps_slot_control control(.data(dout[7:0]),.*);
     // Crossfade tail bytes: half for a mono row (bit 125).

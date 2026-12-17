@@ -15,7 +15,7 @@ module cps_slot_disk #(
     output wire [12:0] music_policy,
     output wire expanded, input wire port_cs, input wire [2:0] requested, applied_key, input wire [15:0] query_data, output wire mapped,
     input wire [15:0] cmd, output wire [2:0] cue_action,
-    output wire [255:0] ff_play, ff_loops, output wire [127:0] controls,
+    output wire [255:0] ff_play, output wire [127:0] controls,
     input wire [2:0] lookup, input wire [11:0] cue, output reg [127:0] entry,
     output reg entry_valid,
     input wire request, input wire [2:0] bank, input wire [13:0] page,
@@ -140,7 +140,7 @@ module cps_slot_disk #(
         .table_wr(stream_wr),
         .addr(addr),.data(data),.dest(stream_dest),.value(value),.ff_play(ff_play),
         .lookup(lookup_index),.cue_action(cue_action),
-        .ff_loops(ff_loops),.controls(controls),.route_sum(route_sum));
+        .controls(controls),.route_sum(route_sum));
     always @(posedge clk) begin
         // Indexed rows start at zero. Checksum refills use rows 4096-5119.
         if(beat && refill) shift<={data,shift[119:8]};
