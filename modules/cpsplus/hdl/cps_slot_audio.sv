@@ -68,13 +68,15 @@ module cps_slot_audio(
             if(!taken) begin
                 held_reply<=reply;
                 answered<=override_read;
-                if(probe_cs && (!online || profile!=1)) begin
+                // The detector arms once per reset. After it goes online
+                // a repeated probe gets the native bus reply.
+                if(probe_cs && !online) begin
                     if(!word_cycle) phase[1:0]<=0;
                     else case(phase[1:0])
                         0: phase[1:0]<=!rnw && dout==16'h4350 ? 1 : 0;
                         1: phase[1:0]<=!rnw && dout==16'h2b3f ? 2 : 0;
                         2: phase[1:0]<=rnw ? 3 : 0;
-                        3: phase<={online || rnw,2'b0};
+                        3: phase<={rnw,2'b0};
                         default: phase<=0;
                     endcase
                 end
