@@ -132,13 +132,15 @@ reg         rom_okl, last_romcs;
 
 // CPS+ soundtrack readers: the CPS-2 six-slot writer and the CPS-1.5 early
 // gain watcher. A plain build reads RAM and writes the DSP unchanged.
-wire mute_read, suppress_gain; wire [31:0] slot_ix;
+wire mute_read, suppress_gain;
 `ifdef CPS2
+wire [31:0] slot_ix;
 cps_slot_writer u_slot_writer(
     .clk(clk48),.reset(rst),.replace_music(slot_replace),.z80_bus(main_busn),
     .m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),.address(A),.override_read(mute_read),
     .stock_gain(stock_gain),.profile(slot_profile),.ix(slot_ix[15:0]),.value(cpu_dout),.suppress_gain(suppress_gain));
 `elsif CPSPLUS
+wire [31:0] slot_ix;
 assign mute_read=1'b0;
 cps_early_gain u_gain(.clk(clk48),.reset(rst),.replace_music(replace_music),
     .z80_bus(main_busn),.m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),
@@ -315,7 +317,11 @@ jtframe_kabuki #(LATCH) u_kabuki(
 );
 
 jtframe_z80_romwait u_cpu(
+`ifdef CPS2
     .slot_ix(slot_ix),
+`elsif CPSPLUS
+    .slot_ix(slot_ix),
+`endif
     .rst_n      ( rstn        ),
     .clk        ( clk48       ),
     .cen        ( cen_extra   ),
