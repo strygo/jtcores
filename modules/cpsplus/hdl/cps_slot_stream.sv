@@ -8,7 +8,7 @@ module cps_slot_stream #(
     input wire clk, armed, begin_page, beat, commit,
     input wire [3:0] ordinal, profile,
     input wire [(PAGED ? 2 : 1):0] owner, input wire [7:0] wanted,
-    input wire [27:0] size, input wire [12:0] pool_base, raw_rows,
+    input wire [27:0] size, input wire [12:0] pool_base,
     input wire [13:0] addr, input wire [7:0] data, input wire [31:0] digest,
     output wire [3:0] page, output wire last, invalid,
     output wire [14:0] bias,
@@ -29,10 +29,7 @@ module cps_slot_stream #(
     wire voices=profile==9 || profile==10;
     wire strider=profile==13;
     wire supplement=profile==11 || profile==12;
-    // A direct client owns cue semantics. Still check every physical row,
-    // including alignment, page bounds, ADX geometry and loop limits.
-    wire raw=|raw_rows;
-    wire [12:0] rows=raw ? raw_rows : voices ? 3584 : profile==8 ? 512 : 256;
+    wire [12:0] rows=voices ? 3584 : profile==8 ? 512 : 256;
     wire [14:0] audio_pages={1'b0,size[27:14]}+{14'd0,|size[13:0]}-{11'd0,audio};
     // Geometry settles between the locator and header CRC, 44 bytes apart.
     reg [12:0] groups;
@@ -55,7 +52,7 @@ module cps_slot_stream #(
     end
     wire [12:0] item={part,addr[13:4]};
     wire direct=item<rows;
-    wire [12:0] slot_offset=(profile<=2 || early || stock || (raw && rows==256)) ? {2'b0,3'(owner)-3'd1,8'b0} : 0;
+    wire [12:0] slot_offset=(profile<=2 || early || stock) ? {2'b0,3'(owner)-3'd1,8'b0} : 0;
     assign page=ordinal==0 ? 0 : first+{1'b0,requested};
     assign last=!header && {1'b0,part}+4'd1==pages;
     assign invalid=rejected || (!header && ~digest!=page_crc);
@@ -91,10 +88,10 @@ module cps_slot_stream #(
     wire strider_bad=STRIDER_PLAY[item[7:0]] ? empty :
                      !empty || row[121:120]!={2{strider_stop}};
     wire malformed=empty ? (|row[119:32] || |row[127:122] ||
-        (!raw && !early && !automatic_board && ((row[121] && !stop_ok) || (row[120] && !(profile==8 || stop_ok))))) :
+        (!early && !automatic_board && ((row[121] && !stop_ok) || (row[120] && !(profile==8 || stop_ok))))) :
         (|row[31:28] || |row[5:0] || row[27:14] < {10'd0,audio} ||
          (stock && (row[125] || ((pcm || tagged_adx)!=(row[123:122]==3)) || (pcm && row[124]))) ||
-         finish>{1'b0,size} || length==0 || row[63] || row[95] || row[121] || (!raw && !early && !row[120]) ||
+         finish>{1'b0,size} || length==0 || row[63] || row[95] || row[121] || (!early && !row[120]) ||
          (!row[125] && (length[1] || lo[1] || hi[1])) ||
          (hi==0 ? (lo!=0 || |row[127:126]) : (lo>=hi || hi>length)) ||
          (row[124] && (row[125] || &tail || {1'b0,hi}+tail>{1'b0,length} ||
@@ -118,7 +115,6 @@ module cps_slot_stream #(
                         rejected<=1;
                     297: begin
                         tail<=25'd8100;
-                        if(raw && row[127:112]!=7200) tail<=25'h1ffffff;
                         if(early || stock) case(row[127:112])
                             0: tail<=25'h1ffffff;
                             7200: tail<=25'd8100;
@@ -133,7 +129,7 @@ module cps_slot_stream #(
                         pages<=row[59:56]-row[51:48];
                         if(row[31:0]!=32'h33535043 || row[39:32]!=wanted ||
                            (early && (latch ? (wanted<16 || wanted>32 || wanted==25) : wanted!=25)) ||
-                           (raw ? |row[47:41] : row[47:40]!={7'b0,voices || supplement}) || row[55:48]<(latch || (stock && wanted==42) ? 1 : 2) || row[55:48]>6 ||
+                           row[47:40]!={7'b0,voices || supplement} || row[55:48]<(latch || (stock && wanted==42) ? 1 : 2) || row[55:48]>6 ||
                            row[63:56]<=row[55:48] || row[63:56]>row[55:48]+8 ||
                            row[95:64]!={19'd0,rows} || row[127:96]!={4'b0,size})
                             rejected<=1;
@@ -153,7 +149,7 @@ module cps_slot_stream #(
                     check_align<=!pcm;
                     if(field[0]) rejected<=1;
                 end
-                if(&addr[3:0] && (malformed || (!raw && !early && (strider ? strider_bad :
+                if(&addr[3:0] && (malformed || (!early && (strider ? strider_bad :
                     (!automatic_board && |row && !allowed))))) rejected<=1;
             end
         end

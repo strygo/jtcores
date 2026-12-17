@@ -13,7 +13,6 @@ module cps_slot_disk #(
     output wire [47:0] catalog_bus, input wire [31:0] catalog_q,
     output wire [1:0] page_group, output reg [16:0] stock_gain, output reg [3:0] stock_driver,
     output reg [3:0] profile, output reg device_mode,
-    output wire raw, locked, output wire [15:0] domain,
     output wire [12:0] music_policy,
     output wire expanded, input wire port_cs, input wire [2:0] requested, applied_key, input wire [15:0] query_data, output wire mapped,
     input wire [15:0] cmd, output wire [2:0] cue_action,
@@ -87,27 +86,12 @@ module cps_slot_disk #(
     wire [31:0] next_sound=crc(rom_addr==sound_base ? 32'hffffffff : sound_crc,rom_data);
     wire device_match=|binding && desc_n==24 && sound_start!=0 && sound_end>sound_start &&
         sound_limit<=board_n && identity=={~board_crc,5'b0,board_n};
-    // CPSM5: no title decoder. The launcher binds the actual board and
-    // ordered disk identities. Only contiguous slots may be declared.
-    reg [31:0] prefix_crc;
-    wire [7:0] units=contract[95:88];
-    wire [7:0] id1=contract[71:64], id2=contract[79:72], id3=contract[87:80];
-    wire raw_match=desc_n==24 && contract[39:0]==40'h054d535043 &&
-        contract[47:41]==0 && contract[63:48]!=0 && id1!=0 &&
-        (id2!=0 || id3==0) && id1!=id2 && id1!=id3 && (id2==0 || id2!=id3) &&
-        units>=1 && units<=16 && (id2==0 || (units==1 && !contract[40])) &&
-        contract[127:96]==~prefix_crc && board_n!=0 && identity=={~board_crc,5'b0,board_n};
     wire [47:0] next_ids=device_match && binding==14 ? {contract[127:112],contract[95:64]} :
-        {24'd0,raw_match || device_match ? contract[87:64] : ids};
-    assign raw=profile==15;
-    assign locked=raw && contract[40];
-    assign domain=contract[63:48];
-    wire [12:0] raw_rows=raw ? {units[4:0],8'd0} : 0;
-    wire multi=raw && units==1;
+        {24'd0,device_match ? contract[87:64] : ids};
     // Automatic drivers have no game query port. Use the same synchronous
     // directory read to look up the staged command before its handshake.
     wire automatic_board=profile>=9 && profile<=12;
-    wire [11:0] probe_index=raw && !multi ? query_data[11:0] : {1'b0,applied_key==0 ? 3'd0 : applied_key-3'd1,query_data[7:0]};
+    wire [11:0] probe_index={1'b0,applied_key==0 ? 3'd0 : applied_key-3'd1,query_data[7:0]};
     // The 68000 cannot issue a port query and a sound write together.
     // Reuse the directory read between command staging and handshake.
     wire [11:0] post_index={1'd0,requested-3'd1,cmd[7:0]};
@@ -116,7 +100,7 @@ module cps_slot_disk #(
     reg query_valid;
     assign mapped=query_valid && cue_action[1];
     always @(posedge clk) begin
-        query_valid<=applied_key!=0 && {1'b0,query_data}<(raw ? {4'd0,raw_rows} : 17'd256);
+        query_valid<=applied_key!=0 && query_data<256;
         if(rom_wr) case(rom_addr)
             0: sound_start[7:0]<=rom_data;
             1: sound_start[15:8]<=rom_data;
@@ -129,14 +113,13 @@ module cps_slot_disk #(
         if(rom_wr && rom_addr>=sound_base && rom_addr<sound_limit)
             sound_crc<=next_sound;
         if(catalog && cat_wr) begin
-            if(cat_addr==11) prefix_crc<=crc(desc_crc,cat_data);
             if(cat_addr<16) contract<={cat_data,contract[127:8]};
             else if(cat_addr<24) identity<={cat_data,identity[63:8]};
         end
     end
-    wire [6:1] wanted=stock ? {|record_ids[47:40],|record_ids[39:32],|record_ids[31:24],|id3,|id2,|id1} :
-        raw ? {3'b0,|id3,|id2,|id1} : profile==1 ? 6'd7 : profile==2 ? 6'd3 : 6'd1;
-    wire [14:0] check_base=stock ? 15'd3104 : raw ? (multi ? 15'd3104 : {raw_rows,2'b0}+15'd32) : profile==1 ? 15'd3104 :
+    wire [6:1] wanted=stock ? {|record_ids[47:40],|record_ids[39:32],|record_ids[31:24],
+        |record_ids[23:16],|record_ids[15:8],|record_ids[7:0]} : profile==1 ? 6'd7 : profile==2 ? 6'd3 : 6'd1;
+    wire [14:0] check_base=stock ? 15'd3104 : profile==1 ? 15'd3104 :
         (profile==9 || profile==10) ? 15'd14368 : profile==8 || profile==2 ? 15'd2080 : 15'd1056;
     // One write port for the catalog and one synchronous read port shared
     // by cue lookup and the disk CRC. Keep the short final group separately.
@@ -148,7 +131,7 @@ module cps_slot_disk #(
     reg [127:0] partial;
     reg [14:0] partial_word;
     wire [127:0] next_row={cat_data,shift};
-    wire [12:0] key_index=13'd8 + (profile<=2 || multi || stock ?
+    wire [12:0] key_index=13'd8 + (profile<=2 || stock ?
         {2'd0,lookup-3'd1,cue[7:0]} : {1'b0,cue});
     wire stream_wr;
     wire [12:0] stream_dest;
@@ -236,12 +219,12 @@ module cps_slot_disk #(
             if(downloading && !catalog && !rom_wr && !board_bad && !desc_bad) begin
                 // Latch the stock driver alongside its profile. Keep the
                 // board and descriptor comparisons off the live cue path.
-                stock_driver<=!raw_match && device_match && binding==14 ? policy_id : 4'd0;
+                stock_driver<=device_match && binding==14 ? policy_id : 4'd0;
                 device_mode<=device_match;
-                profile<=raw_match ? 15 : device_match ? binding : match;
+                profile<=device_match ? binding : match;
                 record_ids<=next_ids;
                 has_ids<=|next_ids;
-                armed<=raw_match || device_match || |match;
+                armed<=device_match || |match;
             end
         end
     end
@@ -265,7 +248,7 @@ module cps_slot_disk #(
     reg [14:0] useful;
     reg cached, refill;
     reg [5:0] tag;
-    wire [12:0] rows=raw ? raw_rows : profile==9 || profile==10 ? 3584 : profile==8 ? 512 : 256;
+    wire [12:0] rows=profile==9 || profile==10 ? 3584 : profile==8 ? 512 : 256;
     wire [27:0] extent=sizes[owner];
     wire [14:0] next_offset={rows,2'b0}+{1'b0,number}-{11'd0,audio[owner]};
     wire [5:0] key={owner,crc_offset[14:12]};
@@ -347,7 +330,7 @@ module cps_slot_disk #(
         .clk(clk),.armed(armed),.begin_page(state==IDLE && hold),
         .beat(meta_beat),
         .commit(admit),.ordinal(pass[probe]),.profile(profile),.owner(owner),
-        .raw_rows(raw_rows),.wanted(wanted_id),.size(sizes[owner]),.pool_base(13'd0),
+        .wanted(wanted_id),.size(sizes[owner]),.pool_base(13'd0),
         .addr(addr),.data(data),.digest(digest),.page(meta_page),.last(meta_last),
         .invalid(meta_bad),.bias(),.write(stream_wr),.dest(stream_dest),.row(stream_row));
     wire legacy_write=catalog && cat_wr && &cat_addr[3:0] && cat_addr<81920;

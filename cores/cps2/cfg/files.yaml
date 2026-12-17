@@ -36,7 +36,6 @@ cpsplus:
       - cps_slot_menu.sv
       - cps_slot_bindings.sv
       - cps_slot_audio.sv
-      - cps_slot_direct.sv
       - cps_slot_player.sv
       - cps_slot_stream.sv
       - cps_slot_position.sv

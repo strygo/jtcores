@@ -119,7 +119,7 @@ module cps_early_disk #(
     wire reject=bad || !usable[owner] || arrivals[owner] || received!=rounded ||
                 (probing ? invalid || unsafe : (refill ? expected_mark : expected)!=~digest);
     wire commit=state==CHECK && probing && hold && last && !reject;
-    cps_slot_stream #(.EARLY(1)) parser(.raw_rows(13'd0),
+    cps_slot_stream #(.EARLY(1)) parser(
         .clk(clk),.armed(armed && !reset),.begin_page(state==ISSUE && probing),
         .beat(beat && probing && hold && usable[owner]),.commit(commit),
         .ordinal(ordinal),.profile(profile),.owner(2'd1),.wanted(wanted_id),
