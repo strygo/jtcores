@@ -104,9 +104,8 @@ module cps_contract #(parameter integer SLOTS=6)(
     wire g_commit=g_box && g_off[4:0]==h_hs && game_data==h_pending;
     wire g_latch=live && byte_latch && game_wr && game_addr==mailbox_base+24'd1;
     wire [15:0] staged={h_cmd_hi!=0 ? shadow[h_cmd_hi] : 8'd0,shadow[h_cmd_lo]};
-    assign b_row=staged[12:0];
     wire [2:0] gk=effective==0 ? K_LEAVE : b_kinds[(effective-1)*3+:3];
-    assign gate=g_commit && effective!=0 && staged<h_control && staged<{3'd0,rows_of(effective)} &&
+    wire gate_table=g_commit && effective!=0 && staged<h_control && staged<{3'd0,rows_of(effective)} &&
         gk[1] && `CPS_ON(R_X1);
     // The record after appending offset o (its earlier write dropped, X7).
     reg [4:0] app_ord[0:30];
@@ -128,6 +127,26 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg gq_fwd[0:7];
     reg [2:0] gq_wr, gq_rd;
     reg [3:0] gq_n;
+    // Port B: the QSound gate reads the staged command ahead of the
+    // handshake write; a byte latch reads the head of the event queue, so
+    // the latch decision below is ready in the clock S_LATCH shows the byte.
+    assign b_row=byte_latch ? {5'd0,gq_data[gq_rd][7:0]} : staged[12:0];
+`ifdef SIMULATION
+    // Mutations: gate a handshake only once the queue is empty (gate_wait),
+    // or decide a latch byte only after its command has run (latch_late).
+    reg gate_wait, latch_late;
+    initial begin gate_wait=$test$plusargs("gate_wait"); latch_late=$test$plusargs("latch_late"); end
+    assign gate=gate_table && !(gate_wait && gq_n!=0);
+    // Queue observation for the benches: events dropped while full, depth.
+    integer gq_drops=0;
+    reg [3:0] gq_max=0;
+    always @(posedge clk) begin
+        if(g_push && gq_n>=8) gq_drops<=gq_drops+1;
+        if(gq_n>gq_max) gq_max<=gq_n;
+    end
+`else
+    assign gate=gate_table;
+`endif
     reg f_sound, f_frame, f_pause, f_query, pause_seen;
     reg [SLOTS:1] f_fail;
     reg [15:0] f_cue;
@@ -176,6 +195,21 @@ module cps_contract #(parameter integer SLOTS=6)(
 `endif
     reg [15:0] c, ev_data;
     reg ev_fwd, fwd, cmd_byte;
+    wire [15:0] lbyte={8'd0,ev_data[7:0]};
+    wire latch_gate=effective!=0 && lbyte<h_control && lbyte<{3'd0,rows_of(effective)} && gk[1] &&
+        `CPS_ON(R_X1);
+`ifdef SIMULATION
+    // Check: from the clock S_LATCH shows a command's byte until S_LATCH_END,
+    // the sound CPU must not read it raw if the command ends up blocked.
+    reg ldec, lwatch=0, z80_raw=0;
+    wire raw_shown=!present_on && !(blocked_on && blocked_val==latch && `CPS_ON(R_X13)) &&
+        latch==c[7:0];
+    always @(posedge clk) begin
+        if(st==S_LATCH) begin lwatch<=1; z80_raw<=0; end
+        else if(lwatch && raw_shown) z80_raw<=1;
+        if(st==S_LATCH_END) lwatch<=0;
+    end
+`endif
     reg [2:0] cslot, rkind, k2, st_slot, st_kind, sw_old, sw_new, sw_kind, ctrl_slot, any_slot;
     reg [15:0] st_cmd, end_cmd, sel_key;
     reg [2:0] stop_why;
@@ -340,18 +374,30 @@ module cps_contract #(parameter integer SLOTS=6)(
                 end else st<=S_IDLE;
             end
             // ---------------------------------------- _latch (byte latch)
+            // The byte and its block decision change together: the sound CPU
+            // never sees a command that is blocked (the QSound gate's rule,
+            // on the kinds port B read for this byte).
             S_LATCH: begin
                 latch<=ev_data[7:0];
                 present_on<=0;
                 if(!(ev_data[7:0]!=latch || !`CPS_ON(R_X13)) || ev_data[7:0]==h_idle) begin
                     `CALL(S_SETTLE, S_IDLE)
                 end else begin
-                    blocked_on<=0; c<=ev_data; cmd_byte<=1;
+                    blocked_on<=latch_gate; blocked_val<=ev_data[7:0];
+`ifdef SIMULATION
+                    if(latch_late) blocked_on<=0;
+                    ldec<=latch_gate;
+`endif
+                    c<=ev_data; cmd_byte<=1;
                     `CALL(S_CMD, S_LATCH_END)
                 end
             end
             S_LATCH_END: begin
                 if(!fwd) begin blocked_on<=1; blocked_val<=c[7:0]; end
+`ifdef SIMULATION
+                if(!latch_late && !fwd!=ldec) $display("EV latch_gate_mismatch %0d %0d", fwd, ldec);
+                if(!fwd && (z80_raw || raw_shown)) $display("EV z80_saw_blocked %0d", c[7:0]);
+`endif
                 `EV(("EV commit %0d %0d", c, fwd));
                 `CALL(S_SETTLE, S_IDLE)
             end
