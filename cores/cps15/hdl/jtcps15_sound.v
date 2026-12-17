@@ -17,10 +17,11 @@
     Date: 19-9-2020 */
 
 module jtcps15_sound(
-`ifdef CPS2
-    input [16:0] stock_gain, input [3:0] slot_profile, input slot_replace,
-`elsif CPSPLUS
-    input replace_music,
+`ifdef CPSPLUS
+    // CPS+ 2.0: each sound CPU write to its RAM (toggle, clk48), and the
+    // controller's injection port into the same RAM (clk96).
+    output snd_wt, output [12:0] snd_wa, output [7:0] snd_wd,
+    input inj_we, input [12:0] inj_addr, input [7:0] inj_data,
 `endif
     input             rst,
     input             clk96,
@@ -130,24 +131,6 @@ reg         base_sample;
 reg         last_pids_n;
 reg         rom_okl, last_romcs;
 
-// CPS+ soundtrack readers: the CPS-2 six-slot writer and the CPS-1.5 early
-// gain watcher. A plain build reads RAM and writes the DSP unchanged.
-wire mute_read, suppress_gain;
-`ifdef CPS2
-wire [31:0] slot_ix;
-cps_slot_writer u_slot_writer(
-    .clk(clk48),.reset(rst),.replace_music(slot_replace),.z80_bus(main_busn),
-    .m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),.address(A),.override_read(mute_read),
-    .stock_gain(stock_gain),.profile(slot_profile),.ix(slot_ix[15:0]),.value(cpu_dout),.suppress_gain(suppress_gain));
-`elsif CPSPLUS
-wire [31:0] slot_ix;
-assign mute_read=1'b0;
-cps_early_gain u_gain(.clk(clk48),.reset(rst),.replace_music(replace_music),
-    .z80_bus(main_busn),.m1_n(m1_n),.mreq_n(mreq_n),.rd_n(rd_n),
-    .address(A),.ix(slot_ix[15:0]),.value(bus_din),.suppress_gain(suppress_gain));
-`else
-assign mute_read=1'b0, suppress_gain=1'b0;
-`endif
 assign      dsp_rdy_n = ~(dsp_irq | dsp_iack);
 assign      dsp_doen  = 1; // ignored by dsp16
 
@@ -249,10 +232,7 @@ always @(posedge clk48, posedge rst) begin
             case( A[2:0] )
                 0: cpu2dsp[15: 8] <= bus_din; // data word MSB
                 1: cpu2dsp[ 7: 0] <= bus_din; // data word LSB
-                2: begin
-                    cpu2dsp[23:16] <= bus_din;
-                    if(suppress_gain) cpu2dsp[15:0] <= 0;
-                end // address
+                2: cpu2dsp[23:16] <= bus_din; // address
                 default:;
             endcase // A[2:0]
         end
@@ -261,7 +241,7 @@ end
 
 always @(*) begin
     cpu_din =  rom_cs ? ( A[15] ? rom_data : dec_dout ) : (
-               ram_cs ? (mute_read ? 8'd1 : ram_dout) : (
+               ram_cs ? ram_dout : (
 `ifdef CPS2_Z80_1M
               qsnd_rd ? { dsp_rdy_n, 1'b1, bank[5] | ~cps2_z80_1m, bank[4] | ~cps2_z80_ext, bank[3:0] } : 8'hff
 `elsif CPS2_Z80_512
@@ -293,6 +273,34 @@ jtcps15_z80wait u_extrawait(
     .cen_cpu( cen_extra )
 );
 
+`ifdef CPSPLUS
+// CPS+ 2.0: port 1 lets the controller write the mailbox record (replay
+// and native stop). The sound CPU and the 68000 keep port 0.
+jtframe_dual_ram #(.AW(13)) u_z80ram( // 8 kB!
+    .clk0   ( clk48         ),
+    .data0  ( bus_din       ),
+    .addr0  ( bus_A[12:0]   ),
+    .we0    ( ram_we        ),
+    .q0     ( ram_dout      ),
+    .clk1   ( clk96         ),
+    .data1  ( inj_data      ),
+    .addr1  ( inj_addr      ),
+    .we1    ( inj_we        ),
+    .q1     (               )
+);
+reg snd_we_l=0, snd_t=0;
+reg [12:0] snd_a;
+reg [ 7:0] snd_d;
+assign snd_wt=snd_t, snd_wa=snd_a, snd_wd=snd_d;
+always @(posedge clk48) begin
+    snd_we_l <= ram_we && main_busn;
+    if( ram_we && main_busn && !snd_we_l ) begin
+        snd_t <= ~snd_t;
+        snd_a <= bus_A[12:0];
+        snd_d <= bus_din;
+    end
+end
+`else
 jtframe_ram #(.AW(13)) u_z80ram( // 8 kB!
     .clk    ( clk48         ),
     .cen    ( 1'b1          ),
@@ -301,6 +309,7 @@ jtframe_ram #(.AW(13)) u_z80ram( // 8 kB!
     .we     ( ram_we        ),
     .q      ( ram_dout      )
 );
+`endif
 
 jtframe_kabuki #(LATCH) u_kabuki(
     .clk        ( clk48       ),    // Uses same clock as u_prom_we
@@ -317,11 +326,6 @@ jtframe_kabuki #(LATCH) u_kabuki(
 );
 
 jtframe_z80_romwait u_cpu(
-`ifdef CPS2
-    .slot_ix(slot_ix),
-`elsif CPSPLUS
-    .slot_ix(slot_ix),
-`endif
     .rst_n      ( rstn        ),
     .clk        ( clk48       ),
     .cen        ( cen_extra   ),

@@ -110,10 +110,11 @@ wire        cpu_cen, cpu_cenb;
 wire        turbo, skip_en, video_flip;
 reg         rst_game;
 wire slot_probe, slot_port, slot_word, slot_override; wire [4:1] slot_reg; wire [15:0] slot_reply;
-wire [3:0] slot_profile; wire [16:0] stock_gain; wire [2:0] slot_cap; wire [7:0] slot_sound; wire slot_gate;
-wire slot_hold, slot_replace, slot_mode, slot_start, slot_stop, slot_held, slot_fade;
+wire slot_gate, slot_hold, slot_mode, slot_start, slot_stop, slot_held;
 wire slot_ack, slot_rd, slot_done;
-wire [15:0] slot_arg, slot_ram;
+wire [5:0] slot_level;
+// Sound CPU RAM: its writes (toggle) and the controller's injection port.
+wire snd_wt, inj_we; wire [12:0] snd_wa, inj_addr; wire [7:0] snd_wd, inj_data;
 wire [127:0] slot_row;
 wire [28:0] slot_addr;
 wire [63:0] slot_data;
@@ -123,6 +124,8 @@ wire [63:0] slot_data;
 wire        trig_gate;
 `ifndef CPSPLUS
 assign trig_gate = 1'b0;
+assign slot_override=0, slot_reply=0, slot_gate=0, slot_hold=0;
+assign inj_we=0, inj_addr=0, inj_data=0;
 `endif
 
 `include "turbo.vh"
@@ -173,7 +176,6 @@ assign busack = busack_cpu | turbo;
 
 jtcps2_main u_main(
     .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg), .override_read(slot_override), .reply(slot_reply),
-    .slot_cap(slot_cap),
 `ifdef CPS2_PRG8
     .prog_ext    ( prog_ext         ),
 `endif
@@ -236,7 +238,7 @@ jtcps2_main u_main(
     .oram_cs     ( main_oram_cs     ),
     .obank       ( obank            ),
     .oram_base   ( oram_base        ),
-    .ram_data    ( slot_ram         ),
+    .ram_data    ( main_ram_data    ),
     .ram_ok      ( main_ram_ok      ),
     // ROM access
     .rom_cs      ( main_rom_cs      ),
@@ -396,7 +398,10 @@ wire vol_up   = ~(coin[0] | joystick1[3]);
 wire vol_down = ~(coin[0] | joystick1[2]);
 
 jtcps15_sound u_sound(
-    .slot_replace(slot_replace), .stock_gain(stock_gain), .slot_profile(slot_profile),
+`ifdef CPSPLUS
+    .snd_wt(snd_wt), .snd_wa(snd_wa), .snd_wd(snd_wd),
+    .inj_we(inj_we), .inj_addr(inj_addr), .inj_data(inj_data),
+`endif
     .rst        ( qsnd_rst          ),
     .clk48      ( clk48             ),
     .clk96      ( clk               ),
@@ -410,7 +415,7 @@ jtcps15_sound u_sound(
 
     // Interface with main CPU
     .main_addr  ( main2qs_addr      ),
-    .main_dout  ( slot_sound        ),
+    .main_dout  ( main_dout[7:0]    ),
     .main_din   ( main2qs_din       ),
     // CPS+: the gate blocks exactly the suppressed handshake byte writes
     .main_ldswn ( dsn[0] | trig_gate | slot_gate ),
@@ -534,24 +539,25 @@ wire [2:0] cpsp_last_verb, cpsp_fst;
 wire [3:0] cpsp_end;
 wire       cpsp_last_ctrl, cpsp_fempty;
 
-cps_slot_unit u_slots(
+cps_slot_unit #(.SLOTS(6),.FAMILIES(4'b1000)) u_slots(
     .clk(clk), .rx(slot_rx), .tx(slot_tx), .game_reset(rst_game),
-    .native_ready(!cpsp_game_hold && !rst), .paused(~dip_pause),
+    .native_ready(!cpsp_game_hold && !rst), .paused(~dip_pause), .frame(cpsp_frame),
     .rom_wr(ioctl_rom && ioctl_wr), .rom_addr(ioctl_addr), .rom_data(ioctl_dout),
-    .ram_cs(main_ram_cs), .ram_ok(main_ram_ok), .ram_addr(ram_addr), .vram_cs(main_vram_cs),
-    .dout(main_dout), .ram(main_ram_data), .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg), .override_read(slot_override), .reply(slot_reply),
-    .result(slot_ram), .gate(slot_gate), .sound_data(slot_sound),
-    .stock_gain(stock_gain), .profile(slot_profile), .capability(slot_cap),
-    .cs(main2qs_cs), .addr(main2qs_addr), .rnw(main_rnw), .dsn(dsn),
-    .hold(slot_hold), .replacing(slot_replace),
+    .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg),
+    .override_read(slot_override), .reply(slot_reply),
+    .rnw(main_rnw), .bus_dout(main_dout), .z80_latch(),
+    .game_wr(main2qs_cs && !main_rnw && !dsn[0]), .game_addr({main2qs_addr,1'b1}),
+    .game_data(main_dout[7:0]), .hold(slot_hold), .gate(slot_gate),
+    .snd_wt(snd_wt), .snd_wa(snd_wa), .snd_wd(snd_wd),
+    .inj_we(inj_we), .inj_addr(inj_addr), .inj_data(inj_data),
     .mem_rd(slot_rd), .mem_addr(slot_addr), .finished(slot_done),
     .mem_ack(slot_ack), .mem_data(slot_data), .dynamic_mode(slot_mode),
-    .start(slot_start), .stop(slot_stop), .held(slot_held), .fade(slot_fade),
-    .fade_arg(slot_arg), .row(slot_row)
+    .start(slot_start), .stop(slot_stop), .held(slot_held), .level(slot_level),
+    .row(slot_row)
 );
 cps_slot_top u_cpsplus(
-    .slot_profile(slot_profile), .slot_mode(slot_mode), .slot_start(slot_start), .slot_stop(slot_stop),
-    .slot_held(slot_held), .slot_fade(slot_fade), .slot_arg(slot_arg), .slot_row(slot_row),
+    .slot_mode(slot_mode), .slot_start(slot_start), .slot_stop(slot_stop),
+    .slot_held(slot_held), .slot_level(slot_level), .slot_row(slot_row),
     .slot_rd(slot_rd), .slot_addr(slot_addr), .slot_done(slot_done),
     .slot_ack(slot_ack), .slot_data(slot_data),
 `ifdef CPS2_UNIFIED

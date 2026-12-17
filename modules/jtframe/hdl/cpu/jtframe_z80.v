@@ -193,7 +193,6 @@ end
 endmodule
 
 module jtframe_z80_romwait (
-    output [31:0] slot_ix,
     input         rst_n,
     input         clk,
     input         cen,
@@ -221,7 +220,6 @@ module jtframe_z80_romwait (
                 // if 1, int_n is latched and cleared with m1 and iorq signals
 
     jtframe_z80_devwait #(.RECOVERY(RECOVERY),.CLR_INT(CLR_INT)) u_z80_devwait(
-        .slot_ix(slot_ix),
         .rst_n      ( rst_n     ),
         .clk        ( clk       ),
         .cen        ( cen       ),
@@ -250,7 +248,6 @@ endmodule
 // Note that this Z80 operates one clock cycle behind cpu_cen
 // Because of the internal gating done to it
 module jtframe_z80_devwait (
-    output [31:0] slot_ix,
     input         rst_n,
     input         clk,
     input         cen,
@@ -333,7 +330,6 @@ module jtframe_z80_devwait (
     );
 
     jtframe_z80 #(.CLR_INT(CLR_INT)) u_cpu(
-        .slot_ix(slot_ix),
         .rst_n    ( rst_n     ),
         .clk      ( clk       ),
         .cen      ( cpu_cen   ),
@@ -359,7 +355,6 @@ endmodule
 /////////////////////////////////////////////////////////////////////
 
 module jtframe_z80 (
-    output [31:0] slot_ix,
     input         rst_n,
     input         clk,
     input         cen,
@@ -423,7 +418,6 @@ module jtframe_z80 (
     `endif
 
     T80s u_cpu(
-        .SLOT_IX(slot_ix),
         .RESET_n    ( rst_n       ),
         .CLK        ( clk         ),
         .CEN        ( cen         ),

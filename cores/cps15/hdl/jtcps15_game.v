@@ -113,8 +113,10 @@ assign clk_gfx = clk;
 assign rst_gfx = rst;
 
 wire early_hold;
-wire early_replace;
-wire [2:0] early_driver;
+// CPS+ Audio 1.x device (jtcps1_main) and the sound CPU RAM port.
+wire slot_probe, slot_port, slot_word, slot_override, snd0_wr;
+wire [4:1] slot_reg; wire [15:0] slot_reply;
+wire snd_wt, inj_we; wire [12:0] snd_wa, inj_addr; wire [7:0] snd_wd, inj_data;
 `ifndef CPSPLUS
 assign early_hold=1'b0;
 `endif
@@ -128,6 +130,10 @@ wire busack_cpu;
 assign busack = busack_cpu | turbo;
 
 jtcps1_main u_main(
+`ifdef CPSPLUS
+    .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .port_addr(slot_reg),
+    .override_read(slot_override), .reply(slot_reply), .snd0_wr(snd0_wr),
+`endif
     .rst        ( rst_game          ),
     .clk        ( clk48             ),
     .cen10      ( cpu_cen           ),
@@ -303,7 +309,8 @@ jtcps1_video #(REGSIZE) u_video(
 
 jtcps15_sound u_sound(
 `ifdef CPSPLUS
-    .replace_music(early_replace),
+    .snd_wt(snd_wt), .snd_wa(snd_wa), .snd_wd(snd_wd),
+    .inj_we(inj_we), .inj_addr(inj_addr), .inj_data(inj_data),
 `endif
     .rst        ( rst               ),
     .clk48      ( clk48             ),
@@ -429,19 +436,22 @@ wire [7:0] cpsp_last_cmd;
 wire       cpsp_last_mapped, cpsp_playing;
 
 wire early_armed, legacy_gate, legacy_playing;
-wire [7:0] legacy_idle;
 wire [15:0] legacy_rate;
 wire signed [15:0] legacy_l, legacy_r;
-assign legacy_idle=8'hff;
 cps_early_unit #(.QSOUND(1'b1)) u_early(
-    .clk(clk), .reset(rst_game), .pause(~dip_pause), .cen_sample(cpsp_cen), .cen_frame(cpsp_frame),
+    .clk(clk), .reset(rst_game), .native_ready(!rst), .pause(~dip_pause),
+    .cen_sample(cpsp_cen), .cen_frame(cpsp_frame),
     .rx(slot_rx), .tx(slot_tx), .rom_wr(ioctl_rom && ioctl_wr),
     .rom_addr(ioctl_addr), .rom_data(ioctl_dout),
-    .latch(8'hff), .fade_latch(8'd0), .cs(main2qs_cs), .rnw(main_rnw),
-    .dsn(dsn), .bus_addr(main2qs_addr), .bus_data(main_dout[7:0]), .idle(),
-    .legacy_gate(legacy_gate), .legacy_idle(legacy_idle), .legacy_playing(legacy_playing),
+    .game_wr(main2qs_cs && !main_rnw && !dsn[0]), .game_addr({main2qs_addr,1'b1}),
+    .game_data(main_dout[7:0]),
+    .probe_cs(slot_probe), .port_cs(slot_port), .word_cycle(slot_word), .rnw(main_rnw),
+    .port_addr(slot_reg), .bus_dout(main_dout), .override_read(slot_override), .reply(slot_reply),
+    .snd_wt(snd_wt), .snd_wa(snd_wa), .snd_wd(snd_wd),
+    .inj_we(inj_we), .inj_addr(inj_addr), .inj_data(inj_data), .z80_latch(),
+    .legacy_gate(legacy_gate), .legacy_playing(legacy_playing),
     .legacy_rate(legacy_rate), .legacy_l(legacy_l), .legacy_r(legacy_r),
-    .replace_music(early_replace), .driver(early_driver), .armed(early_armed), .hold(early_hold), .gate(trig_gate), .playing(cpsp_playing),
+    .armed(early_armed), .live(), .hold(early_hold), .gate(trig_gate), .playing(cpsp_playing),
     .rate(cpsp_rate), .audio_l(cpsp_l), .audio_r(cpsp_r)
 );
 cpsplus_top u_cpsplus(

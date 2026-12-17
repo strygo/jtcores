@@ -17,9 +17,6 @@
     Date: 28-1-2020 */
 
 module jtcps1_sound(
-`ifdef CPSPLUS
-    input replace_music, input [2:0] driver,
-`endif
     input                rst,
     input                clk,
 
@@ -207,20 +204,7 @@ always @(posedge clk, posedge rst) begin
     end
 end
 
-`ifdef CPSPLUS
-wire [31:0] slot_ix;
-wire [7:0] fm_mute;
-wire [3:0] pcm_mute;
-cps_early_voices u_voices(.clk(clk),.reset(rst),.replace_music(replace_music),
-    .driver(driver),.ram_wr(RAM_we),.ram_rd(ram_cs && !mreq_n && !rd_n),
-    .fm_wr(fm_cs && !WRn),.pcm_wr(!oki_wrn),.value(dout),.address(A),
-    .fetch(!m1_n && !mreq_n && !rd_n),.ix(slot_ix[15:0]),.iy(slot_ix[31:16]),
-    .fm_mute(fm_mute),.pcm_mute(pcm_mute));
-`endif
 jtframe_z80_romwait u_cpu(
-`ifdef CPSPLUS
-    .slot_ix(slot_ix),
-`endif
     .rst_n      ( ~rst        ),
     .clk        ( clk         ),
     .cen        ( cen_fm      ),
@@ -244,12 +228,7 @@ jtframe_z80_romwait u_cpu(
     .rom_ok     ( rom_ok & rom_ok2     )
 );
 /* verilator tracing_off */
-`ifdef CPSPLUS
-cps_early_jt51 u_jt51(
-    .mute(fm_mute),
-`else
 jt51 u_jt51(
-`endif
     .rst        ( rst       ), // reset
     .clk        ( clk       ), // main clock
     .cen        ( cen_fm    ),
@@ -271,12 +250,7 @@ jt51 u_jt51(
     .xright     ( fm_right  )
 );
 /* verilator tracing_on */
-`ifdef CPSPLUS
-cps_early_jt6295 #(.INTERPOL(0)) u_adpcm(
-    .mute(pcm_mute),
-`else
 jt6295 #(.INTERPOL(0)) u_adpcm(
-`endif
     .rst        ( rst       ),
     .clk        ( clk       ),
     .cen        ( cen_oki   ),

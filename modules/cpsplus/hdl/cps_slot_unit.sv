@@ -1,83 +1,115 @@
-// Stock Main image transport, 96 MHz game and HPS clocks on CPS-2.
-// Host pins are packed only across the generic JTFRAME game boundary.
+// CPS+ 2.0 soundtrack slots, shared by every family: the engine on the HPS
+// disks, the mailbox taps, the page cache and the OSD page. 96 MHz.
+//   CPS-2:   SLOTS=6, QSound mailbox.
+//   CPS-1.5: SLOTS=5, QSound mailbox.
+//   CPS-1:   SLOTS=5, byte latch (z80_latch).
+// Host pins are packed only across the generic JTFRAME game boundary:
+//   rx = {catalog, cat_wr, cat_addr, cat_data, mounted, size, ack, sd_wr,
+//         sd_addr, sd_data, osd[SLOTS:0]}
+//   tx = CPS-2 {0, !any, rd, lba, blocks, effective, ~present}
+//        early {rd, lba, blocks, !any, effective, ~present}
 module cps_slot_unit #(
-    parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
+    parameter integer SLOTS=6, BOOT_LIMIT=192000000, READ_LIMIT=48000000,
+    // Launcher families this core serves: bit 1 CPS-1, bit 2 CPS-1.5, bit 3 CPS-2.
+    parameter [3:0] FAMILIES=4'b1000,
+    parameter integer RXW=2+27+8+SLOTS+64+SLOTS+1+14+8+SLOTS+1,
+    parameter integer TXW=SLOTS+32+6+9+(SLOTS==6 ? 2 : 0)
 )(
-    input wire clk, game_reset, native_ready, paused,
-    input wire probe_cs, port_cs, word_cycle, input wire [4:1] port_addr,
-    output wire override_read, output wire [15:0] reply,
-    input wire [142:0] rx, output wire [54:0] tx,
+    input wire clk, game_reset, native_ready, paused, frame,
+    input wire [RXW-1:0] rx, output wire [TXW-1:0] tx,
     input wire rom_wr, input wire [26:0] rom_addr, input wire [7:0] rom_data,
-    input wire ram_cs, vram_cs, ram_ok, rnw, input wire [1:0] dsn, input wire [17:1] ram_addr,
-    input wire [15:0] dout, ram, output wire [15:0] result,
-    input wire cs, input wire [23:1] addr, output wire hold, replacing, gate, output wire [7:0] sound_data,
-    output wire [16:0] stock_gain, output wire [3:0] profile, output wire [2:0] capability,
+    // 68000: the mailbox or latch byte writes (a level for the whole access).
+    input wire game_wr, input wire [23:0] game_addr, input wire [7:0] game_data,
+    output wire hold, gate, output wire [7:0] z80_latch,
+    // Audio 1.x device (cps_audio_decode).
+    input wire probe_cs, port_cs, word_cycle, rnw, input wire [4:1] port_addr,
+    input wire [15:0] bus_dout, output wire override_read, output wire [15:0] reply,
+    // QSound sound CPU RAM (jtcps15_sound): its writes, and the injection port.
+    input wire snd_wt, input wire [12:0] snd_wa, input wire [7:0] snd_wd,
+    output wire inj_we, output wire [12:0] inj_addr, output wire [7:0] inj_data,
+    // Player.
     input wire mem_rd, input wire [28:0] mem_addr, input wire finished,
     output wire mem_ack, output wire [63:0] mem_data,
-    output wire dynamic_mode, start, stop, held, fade,
-    output wire [15:0] fade_arg, output wire [127:0] row
+    output wire dynamic_mode, start, stop, held, output wire [5:0] level,
+    output wire [127:0] row
 );
-    wire catalog, cat_wr, wr, streaming;
+    wire catalog, cat_wr, sd_wr;
     wire [26:0] cat_addr;
-    wire [7:0] cat_data, data;
-    wire [6:1] mounted, ack, rd, present;
+    wire [7:0] cat_data, sd_data;
+    wire [SLOTS:1] mounted, ack, rd, present;
     wire [63:0] size;
     wire [13:0] sd_addr;
-    wire [6:0] osd;
+    wire [SLOTS:0] osd;
     wire [31:0] lba;
     wire [5:0] blocks;
-    wire [1:0] choice, port_choice, menu_choice;
-    wire [2:0] active, target, bank, requested;
-    wire expanded, device_mode, mapped, port_select, menu_select;
-    wire [15:0] menu_result;
-    wire [11:0] cue;
-    wire [15:0] cmd;
-    wire route, issue, entry_valid;
-    reg [6:0] last_osd;
-    wire [6:0] buttons=osd & ~last_osd;
-    wire [255:0] ff_play;
-    wire [127:0] controls;
-    wire [2:0] cue_action;
-    wire [12:0] music_policy;
-    wire [127:0] entry;
+    assign {catalog,cat_wr,cat_addr,cat_data,mounted,size,ack,sd_wr,sd_addr,sd_data,osd}=rx;
+    // Power-up pulse: the first cycles after configuration.
+    reg [1:0] age=0;
+    wire powerup=!age[1];
+    reg [SLOTS:0] last_osd=0;
+    always @(posedge clk) begin if(powerup) age<=age+2'd1; last_osd<=osd; end
+
+    // OSD: Original and the slots. The lowest new press wins.
+    wire [SLOTS:0] pressed=osd & ~last_osd;
+    reg [2:0] osd_key;
+    integer b;
+    always @* begin
+        osd_key=0;
+        for(b=SLOTS;b>=0;b=b-1) if(pressed[b]) osd_key=b[2:0];
+    end
+    wire [2:0] effective;
+    // Menu mask: absent slots (set hides) and the active key for the "*"
+    // entry. CPS-2 hides the page with menumask[4] (set while no slot is
+    // present); the early page rows show while menumask[15] is set (some
+    // slot present), as in 1.x, so a stock build's zero mask hides them.
+    generate if(SLOTS==6) begin : g_cps2
+        assign tx={1'b0,!(|present),rd,lba,blocks,effective,~present};
+    end else begin : g_early
+        assign tx={rd,lba,blocks,|present,effective,~present};
+    end endgenerate
+
+    // QSound: the sound CPU's writes inside the mailbox, and injections.
+    wire [1:0] family;
+    wire [23:0] mailbox_base;
+    wire [12:0] box=mailbox_base[13:1];
+    reg snd_l=0;
+    always @(posedge clk) snd_l<=snd_wt;
+    wire [12:0] snd_rel=snd_wa-box;
+    wire sound_wr=snd_wt!=snd_l && snd_rel<13'd16;
+    wire [4:0] inj_offset;
+    assign inj_addr=box+{9'd0,inj_offset[4:1]};
+
+    wire prepare, commit, flush, primed, request, accept, done, failed, store;
+    wire [2:0] target, bank;
     wire [13:0] page;
     wire [10:0] word_addr;
     wire [63:0] word_data;
-    wire select_key, prepare, primed, flush, request, accept, done, failed, store;
-    reg powerup=1;
-    always @(posedge clk) begin powerup<=0; last_osd<=osd; end
-    wire reset=game_reset || !dynamic_mode;
-    assign {catalog,cat_wr,cat_addr,cat_data,mounted,size,ack,wr,sd_addr,data,osd}=rx;
-    // Page and key visibility are separate from the binary key and label group.
-    wire [3:0] stock_driver;
-    wire [1:0] labels=profile==1 ? 0 : profile==7 ? 2 : 1;
-    wire [6:1] choices=profile>=9 && profile<=12 ? 0 : present;
-    wire [1:0] page_group;
-    wire grouped=|choices && |page_group;
-    wire [8:0] page_mask=grouped ? {active,choices} :
-        {1'b1,labels,active[1:0],choices[3:1],|choices};
-    assign tx={grouped ? page_group : 2'd0,rd,lba,blocks,page_mask};
-    assign capability=reset || !present[1] ? 0 :
-        profile==7 ? 1 : profile==9 ? 5 : profile==10 ? 3 : 0;
-    // Discovery and queries never claim the existing selector. Arbitrate
-    // only a valid SELECT strobe, leaving the mailbox active on CPSM4.
-    wire replay=profile==8 || profile==13;
-    wire use_port=port_select;
-    assign choice=use_port ? port_choice : menu_choice;
-    assign select_key=use_port ? port_select : menu_select;
-    assign result=menu_result;
-    cps_slot_audio audio(
-        .active(active[1:0]),.requested(requested[1:0]),.buttons(buttons[3:0]),.present(present[3:1]),
-        .enabled(device_mode && profile!=2 && (profile<9 || profile==13)),
-        .query_enabled(!replay),.select_key(port_select),.choice(port_choice),.*);
-    cps_slot_disk #(.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) disk(
-        .reset(powerup),.lookup(target),.applied_key(active),.query_data(dout),.addr(sd_addr),.*);
-    cps_slot_menu menu(.present(present[3:1]),.active(active[1:0]),.addr(ram_addr),.reset(reset),
-        .choice(menu_choice),.select_key(menu_select),.result(menu_result),.*);
-    cps_slot_control control(.data(dout[7:0]),.*);
-    // Crossfade tail bytes: half for a mono row (bit 125).
-    wire [15:0] stereo_tail=row[31:29]==1 ? 16'd49608 : row[31:29]==2 ? 16'd54000 :
-        row[31:29]==3 ? 16'd55908 : 16'd8100;
-    wire [15:0] tail_bytes=row[125] ? stereo_tail>>1 : stereo_tail;
-    cps_slot_cache #(.BANK_BITS(3)) cache(.commit(start),.xfade_bytes(tail_bytes),.row({row[127:32],4'd0,row[27:0]}),.*);
+    cps_engine20 #(.SLOTS(SLOTS),.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT),
+        .FAMILIES(FAMILIES)) engine(
+        .clk(clk), .powerup(powerup), .game_reset(game_reset), .native_ready(native_ready),
+        .paused(paused), .frame(frame), .rom_wr(rom_wr), .rom_addr(rom_addr), .rom_data(rom_data),
+        .catalog(catalog), .cat_wr(cat_wr), .cat_addr(cat_addr), .cat_data(cat_data),
+        .mounted(mounted), .size(size), .ack(ack), .sd_wr(sd_wr), .sd_addr(sd_addr),
+        .sd_data(sd_data), .rd(rd), .lba(lba), .blocks(blocks),
+        .osd_select(|pressed), .osd_key(osd_key), .hold(hold), .live(dynamic_mode),
+        .present(present), .effective(effective), .family(family), .mailbox_base(mailbox_base),
+        .game_wr(game_wr), .game_addr(game_addr), .game_data(game_data),
+        .gate(gate), .z80_latch(z80_latch),
+        .sound_wr(sound_wr), .sound_offset({snd_rel[3:0],1'b1}), .sound_data(snd_wd),
+        .inj_we(inj_we), .inj_offset(inj_offset), .inj_data(inj_data),
+        .probe_cs(probe_cs), .port_cs(port_cs), .word_cycle(word_cycle), .rnw(rnw),
+        .port_addr(port_addr), .bus_dout(bus_dout), .override_read(override_read), .reply(reply),
+        .prepare(prepare), .commit(commit), .flush(flush), .target(target), .row(row),
+        .primed(primed), .request(request), .bank(bank), .page(page), .accept(accept),
+        .done(done), .failed(failed), .store(store), .word_addr(word_addr), .word_data(word_data),
+        .start(start), .stop(stop), .held(held), .level(level), .finished(finished));
+
+    // Crossfade tail bytes of the 7,200-sample window: half for a mono row.
+    wire [15:0] tail_bytes=row[125] ? 16'd4050 : 16'd8100;
+    cps_slot_cache #(.BANK_BITS(3)) cache(.clk(clk), .reset(game_reset || !dynamic_mode),
+        .flush(flush), .prepare(prepare), .commit(commit), .target(target),
+        .xfade_bytes(tail_bytes), .row({row[127:32],4'd0,row[27:0]}), .primed(primed),
+        .mem_rd(mem_rd), .mem_addr(mem_addr), .mem_ack(mem_ack), .mem_data(mem_data),
+        .request(request), .bank(bank), .page(page), .accept(accept), .done(done),
+        .failed(failed), .store(store), .word_addr(word_addr), .word_data(word_data));
 endmodule

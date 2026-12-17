@@ -40,8 +40,8 @@ module cps_slot_top #(parameter
     TRK_AW    = 7
 `endif
 )(
-    input [3:0] slot_profile, input slot_mode, slot_start, slot_stop, slot_held, slot_fade,
-    input [15:0] slot_arg, input [127:0] slot_row,
+    input slot_mode, slot_start, slot_stop, slot_held, input [5:0] slot_level,
+    input [127:0] slot_row,
     output slot_rd, output [28:0] slot_addr, output slot_done,
     input slot_ack, input [63:0] slot_data,
     input             rst,
@@ -132,16 +132,15 @@ wire [ 6:0] fade_target;
 wire [15:0] fade_arg;
 wire        pmem_rd, pmem_ack;
 wire [15:0] resident_rate;
-// Rate and fade parameters change at commit, never during incoming prefill.
-wire [2:0] slot_format=slot_row[31:29];
-wire [15:0] slot_window=slot_format==1 ? 44096 : slot_format==2 ? 48000 :
-    slot_format==3 ? 49696 : 7200;
-wire pcm_slot=slot_format==4;
-wire old_fade=slot_row[28] || slot_profile==1 || slot_profile==3 || slot_profile==4 || slot_profile==7;
+// CPS+ 2.0 rows: stream type 0 (ADX), four rate codes, one crossfade window
+// of 7,200 samples (P9). The controller's level replaces the fade engine.
+// The rate changes at commit, never during incoming prefill.
+wire [15:0] slot_window=16'd7200;
+wire pcm_slot=1'b0;
 wire [1:0] rate_code=slot_row[123:122];
-wire [15:0] slot_rate=slot_format==3 ? 49716 : rate_code==1 ? 44100 : rate_code==2 ? 32000 : rate_code==3 ? 37800 : 48000;
-wire [15:0] slot_c1=slot_format==3 ? 7426 : rate_code==1 ? 7334 : rate_code==2 ? 7034 : rate_code==3 ? 7200 : 7400;
-wire [15:0] slot_c2=slot_format==3 ? -3366 : rate_code==1 ? -3283 : rate_code==2 ? -3020 : rate_code==3 ? -3164 : -3343;
+wire [15:0] slot_rate=rate_code==1 ? 44100 : rate_code==2 ? 32000 : rate_code==3 ? 37800 : 48000;
+wire [15:0] slot_c1=rate_code==1 ? 7334 : rate_code==2 ? 7034 : rate_code==3 ? 7200 : 7400;
+wire [15:0] slot_c2=rate_code==1 ? -3283 : rate_code==2 ? -3020 : rate_code==3 ? -3164 : -3343;
 reg [15:0] playing_rate;
 always @(posedge clk) begin
     if(rst) playing_rate<=48000;
@@ -297,12 +296,14 @@ cps_slot_player u_player (.trk_window(slot_mode ? slot_window : 16'd7200),
     .trk_loop_cnt ( slot_mode ? (slot_row[127:126]) : (trk_loop_cnt) ),
     .trk_loop_start_smp ( slot_mode ? pcm_slot ? {10'd0,slot_row[87:66]} : slot_ls : trk_lstart_smp ),
     .trk_loop_end_smp   ( slot_mode ? pcm_slot ? {10'd0,slot_row[119:98]} : slot_le : trk_lend_smp ),
-    .fade_law ( slot_mode ? (old_fade ? 2'd2 : 2'd1) : (fade_law) ),
-    .fade_const1 ( slot_mode ? (old_fade ? 32'd1092 : slot_profile==13 ? 32'd23 : 32'd65535) : (fade_const1) ),
-    .fade_const2 ( slot_mode ? (old_fade ? 32'd60 : 32'd0) : (fade_const2) ),
-    .fade_trig ( slot_mode ? (slot_fade) : (fade_trig) ),
+    .fade_law ( slot_mode ? 2'd0 : (fade_law) ),
+    .fade_const1 ( slot_mode ? 32'd0 : (fade_const1) ),
+    .fade_const2 ( slot_mode ? 32'd0 : (fade_const2) ),
+    .fade_trig ( slot_mode ? 1'b0 : (fade_trig) ),
     .fade_target ( slot_mode ? (7'd0) : (fade_target) ),
-    .fade_arg ( slot_mode ? (slot_arg) : (fade_arg) ),
+    .fade_arg ( slot_mode ? 16'd0 : (fade_arg) ),
+    .ext_level_en ( slot_mode ),
+    .ext_level ( slot_level ),
     .fade_loop_off ( slot_mode ? (1'b0) : (fade_loop_off) ),
     .fade_stop_at0 ( slot_mode ? (1'b0) : (fade_stop_at0) ),
     .restore_trig ( slot_mode ? (1'b0) : (restore_trig) ),

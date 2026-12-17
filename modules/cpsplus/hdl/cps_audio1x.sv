@@ -3,7 +3,7 @@
 // 4350, write 2B3F, then two reads answer 4155 and 4421 and open the port.
 // The port at 680000-68001F returns the published snapshot (D3-D7). Before
 // discovery port words read FFFF and writes are ignored; byte accesses
-// always read FF and are ignored (D2).
+// always read FF on both byte lanes and are ignored (D2).
 module cps_audio1x(
     input wire clk, reset, ready,
     input wire [15:0] space_id,
@@ -32,7 +32,7 @@ module cps_audio1x(
             if(phase==3) begin probe_hit=1; probe_dout=16'h4421; end
         end
         port_dout=16'h0000;
-        if(!port_word) port_dout=16'h00ff;
+        if(!port_word) port_dout=16'hffff;
         else if(!online && `CPS_ON(R_D2)) port_dout=16'hffff;
         else case(port_addr)
             5'h00: port_dout=16'h4350;

@@ -130,6 +130,10 @@ module cps_slot_player #(parameter
                                       // the track (verbs 3/6); 0 = keep playing
                                       // muted (verb 4)
     input             restore_trig,   // pulse: ramp to unity (verb 5)
+    // CPS+ 2.0: the controller's level (0..32, 32 = unity) replaces the
+    // fade engine's level. The resident path keeps ext_level_en low.
+    input             ext_level_en,
+    input      [ 5:0] ext_level,
 
     // abstracted memory read port
     output            mem_rd,         // held until mem_ack
@@ -176,7 +180,8 @@ wire       loops   = (lend_r != 32'd0);
 wire       xf_feed = xfen_r && loops;
 // Crossfade tail in ADX bytes: 32 samples per 36-byte stereo frame pair,
 // per 18-byte mono frame. A mono tail is half the stereo byte count.
-wire [31:0] xfb_stereo = window_r==16'd49696 ? 32'd55908 : window_r==16'd48000 ? 32'd54000 : window_r==16'd44096 ? 32'd49608 : 32'd8100;
+// CPS+ 2.0: one crossfade window, 7,200 samples (8,100 stereo ADX bytes).
+wire [31:0] xfb_stereo = 32'd8100;
 wire [31:0] xfb    = stereo_r ? xfb_stereo : {1'b0,xfb_stereo[31:1]};
 wire [31:0] wrap_pos = lstart_r + (xf_feed ? xfb : 32'd0);   // resume position
 wire [31:0] snap_pos = wrap_pos;                             // predictor snap
@@ -728,7 +733,7 @@ end
 
 // combined multiplier: unity in = unity out (16384 * 32768 >> 15 = 16384)
 reg  [14:0] total_q14;
-wire [15:0] lvl_q15   = fade_lvl[23:8];
+wire [15:0] lvl_q15   = ext_level_en ? {ext_level[5:0],10'd0} : fade_lvl[23:8];
 wire [30:0] tot_full  = vol_q14 * lvl_q15;
 always @(posedge clk) begin
     total_q14 <= tot_full[29:15];
@@ -1004,22 +1009,23 @@ endmodule
 // One dual-port coefficient ROM covers both directions of the fade.
 // The sample index stays stable between audio ticks. Eleven clocks
 // suffice for the recurrence to settle, including the final rounding.
+// The equal-power weights of the 7,200-sample window (samples 0 = off):
+// 225 cubic segments of 32 samples each.
 module cps_early_weights(
     input wire clk, input wire [15:0] samples, index,
     output wire [15:0] outgoing, incoming
 );
-    reg [106:0] coeff[0:780];
+    reg [106:0] coeff[0:224];
     initial $readmemh("cps_slot_weights.hex",coeff);
     wire [15:0] i=index<samples ? index : 0;
     wire [15:0] j=samples-i-1'b1;
-    reg [9:0] a,b;
+    reg [7:0] a,b;
     reg [106:0] ca, cb;
-    wire [9:0] base=samples==44096 ? 225 : samples==48000 ? 398 : 586;
-    wire [7:0] u=samples==7200 ? {i[4:0],3'd0} : i[7:0];
-    wire [7:0] v=samples==7200 ? {j[4:0],3'd0} : j[7:0];
+    wire [7:0] u={i[4:0],3'd0};
+    wire [7:0] v={j[4:0],3'd0};
     always @(posedge clk) begin
-        a<=samples==7200 ? {2'd0,i[12:5]} : base+{2'd0,i[15:8]};
-        b<=samples==0 ? 0 : samples==7200 ? {2'd0,j[12:5]} : base+{2'd0,j[15:8]};
+        a<=i[12:5];
+        b<=samples==0 ? 0 : j[12:5];
         ca<=coeff[a];
         cb<=coeff[b];
     end

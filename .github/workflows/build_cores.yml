@@ -42,7 +42,7 @@ jobs:
           git submodule status modules/fx68k modules/jtdsp16 modules/jteeprom modules/jt51 modules/jt6295
           git rev-parse HEAD
           if [ "$CORE" = cps2 ]; then tables="cps_slot_weights.hex"
-          else tables="cpsplus_xf_lut.hex cps_early_weights.hex"; fi
+          else tables="cpsplus_xf_lut.hex cps_slot_weights.hex"; fi
           echo "TABLES=$tables" >> "$GITHUB_ENV"
           for table in $tables; do cp "modules/cpsplus/hdl/$table" "cores/$CORE/hdl/$table"; done
       - name: Check the CPS-2 synthesis source list

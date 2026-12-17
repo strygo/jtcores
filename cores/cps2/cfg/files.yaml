@@ -31,16 +31,17 @@ cpsplus:
   - get:
       - cps_slot_top.sv
       - cps_slot_cache.sv
-      - cps_slot_control.sv
-      - cps_slot_disk.sv
-      - cps_slot_menu.sv
-      - cps_slot_bindings.sv
-      - cps_slot_audio.sv
       - cps_slot_player.sv
-      - cps_slot_stream.sv
       - cps_slot_position.sv
       - cps_slot_unit.sv
-      - cps_slot_writer.sv
+      - cps_engine20.sv
+      - cps_launch20.sv
+      - cps_pack_admit.sv
+      - cps_pack_disk.sv
+      - cps_kind_table.sv
+      - cps_contract.sv
+      - cps_audio1x.sv
+      - cps_audio_decode.sv
       - cpsplus_trigger.v
       - cpsplus_ddr.v
       - cpsplus_player.v

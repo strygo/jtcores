@@ -21004,7 +21004,7 @@ module T80s
    output HALT_n,
    output BUSAK_n,
    output [15:0] A,
-   output [7:0] DOUT, output [31:0] SLOT_IX);
+   output [7:0] DOUT);
   wire intcycle_n;
   wire noread;
   wire write;
@@ -21150,7 +21150,6 @@ module T80s
 // IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
 wire [15:0] AF, BC, DE, HL, AF2, BC2, DE2, HL2,IX,IY,PC,SP;
 wire [ 7:0] I,R;
-assign SLOT_IX={IY,IX};
 assign {IY,HL2,DE2,BC2,IX,HL,DE,BC,PC,SP,R,I,AF2[7:0],AF2[15:8],AF[7:0],AF[15:8]} = regs[0+:208];
   t80_0_1_0_1_2_3_4_5_6_7 u0 (
     .reset_n(RESET_n),

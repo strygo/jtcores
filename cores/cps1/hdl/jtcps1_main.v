@@ -18,6 +18,11 @@
 
 module jtcps1_main(
     input              rst,
+`ifdef CPSPLUS
+    // CPS+ Audio 1.x device (cps_audio_decode) and the CPS-1 latch write.
+    output probe_cs, port_cs, word_cycle, output [4:1] port_addr,
+    input override_read, input [15:0] reply, output snd0_wr,
+`endif
     input              clk,
     output             cen10,
     output             cen10b,
@@ -369,7 +374,11 @@ always @(posedge clk) begin
         cpu_din <= 16'hffff;
     end else begin
         sys_sel <= dial_cs | joy_cs | joy3_cs | joy4_cs | sys_cs;
-        cpu_din <= sys_sel              ? sys_data : (
+        cpu_din <=
+                   `ifdef CPSPLUS
+                   override_read        ? reply    :
+                   `endif
+                   sys_sel              ? sys_data : (
                    (ram_cs | vram_cs )  ? ram_data : (
                     rom_cs              ? rom_data : (
                     ppu2_cs             ? mmr_dout : (
@@ -449,6 +458,14 @@ reg        int1, // VBLANK
            int2; // ??
 (*keep*) wire [2:0] FC;
 assign inta_n = ~&{ FC[2], FC[1], FC[0], ~ASn }; // interrupt ack.
+`ifdef CPSPLUS
+// CPS+ Audio 1.x: 68000 data space only, as on CPS-2. A stock CPS-1 or
+// CPS-1.5 board decodes nothing at 680000 (reads FFFF); FF0000 is work RAM.
+cps_audio_decode audio_decode(
+    .bus_cycle(!ASn && BGACKn),.fc(FC),.strobes_n({UDSn,LDSn}),.address(A),
+    .probe_cs(probe_cs),.port_cs(port_cs),.word_cycle(word_cycle),.port_addr(port_addr));
+assign snd0_wr = snd0_cs;
+`endif
 
 always @(posedge clk, posedge rst) begin : int_gen
     //reg last_V256;
