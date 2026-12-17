@@ -29,7 +29,19 @@ jtframe:
       - jtframe_dual_ram16.v
 cpsplus:
   - get:
-      - cpsplus_top.v
+      - cps_slot_top.sv
+      - cps_slot_cache.sv
+      - cps_slot_control.sv
+      - cps_slot_disk.sv
+      - cps_slot_menu.sv
+      - cps_slot_bindings.sv
+      - cps_slot_audio.sv
+      - cps_slot_direct.sv
+      - cps_slot_player.sv
+      - cps_slot_stream.sv
+      - cps_slot_position.sv
+      - cps_slot_unit.sv
+      - cps_slot_writer.sv
       - cpsplus_trigger.v
       - cpsplus_ddr.v
       - cpsplus_player.v
