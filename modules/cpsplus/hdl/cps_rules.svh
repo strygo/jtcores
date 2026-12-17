@@ -1,0 +1,20 @@
+// CPS+ 2.0 contract rule codes (cpsplus/CONTRACT_2_0.md, contract.RULES).
+// A host reports the first failing rule. Simulation can switch one rule
+// off at run time (+rules_off=<hex mask>) to prove a vector depends on it.
+// Synthesis keeps every rule on.
+localparam [5:0] R_NONE=0,
+    R_L1=1, R_L2=2, R_L3=3, R_L4=4, R_L5=5, R_L6=6, R_L7=7, R_L8=8, R_L9=9, R_L10=10, R_L11=11,
+    R_P1=12, R_P4=13, R_P5=14, R_P6=15, R_P7=16, R_P8=17, R_P9=18,
+    R_S1=19, R_S2=20, R_S4=21,
+    R_M1=22, R_M2=23, R_M3=24, R_M4=25, R_M5=26, R_M6=27, R_M7=28,
+    R_B1=29, R_B2=30, R_B4=31, R_B5=32, R_R1=33,
+    R_X1=34, R_X2=35, R_X3=36, R_X4=37, R_X5=38, R_X6=39, R_X7=40, R_X8=41, R_X9=42,
+    R_X10=43, R_X11=44, R_X12=45, R_X13=46, R_X14=47, R_X15=48, R_X16=49, R_X17=50,
+    R_F1=51, R_V1=52, R_D1=53, R_D2=54, R_D3=55, R_D4=56, R_D5=57, R_D6=58, R_D7=59, R_D8=60;
+`ifdef SIMULATION
+reg [63:0] rules_off;
+initial if(!$value$plusargs("rules_off=%h", rules_off)) rules_off=0;
+`define CPS_ON(c) (!rules_off[c])
+`else
+`define CPS_ON(c) 1'b1
+`endif
