@@ -36,33 +36,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Initialize submodules and tables
+      # jtcore links the CPS+ tables (modules/cpsplus/hdl/*.hex) and reads
+      # the CPS+ macros from the core's macros.def, so a local
+      # `jtcore <core> -mister -d CPSPLUS` builds the same core as this job.
+      - name: Initialize submodules
         run: |
           git submodule update --init modules/fx68k modules/jtdsp16 modules/jteeprom modules/jt51 modules/jt6295
           git submodule status modules/fx68k modules/jtdsp16 modules/jteeprom modules/jt51 modules/jt6295
           git rev-parse HEAD
-          if [ "$CORE" = cps2 ]; then tables="cps_slot_weights.hex"
-          else tables="cpsplus_xf_lut.hex cps_slot_weights.hex"; fi
-          echo "TABLES=$tables" >> "$GITHUB_ENV"
-          for table in $tables; do cp "modules/cpsplus/hdl/$table" "cores/$CORE/hdl/$table"; done
       - name: Check the CPS-2 synthesis source list
         if: matrix.core == 'cps2'
         run: |
           docker run --rm --platform linux/amd64 --network host --entrypoint /bin/bash -v "$PWD":/jtcores \
             jotego/jtcore20@sha256:58a69912d36b33952253c6c7245bf80ada8ae000084a03e6479d46e9e913baec \
-            -c 'python3 /jtcores/modules/cpsplus/evolution-z80/check_build_sources.py --root /jtcores --work /jtcores/build-source-check'
+            -c 'python3 /jtcores/.github/scripts/check_build_sources.py --root /jtcores --work /jtcores/build-source-check'
       - name: Compile and check timing
         env:
           SEED: ${{ inputs.seed }}
           TRIALS: ${{ inputs.trials }}
         run: |
           [[ "$SEED" =~ ^[0-9]+$ && "$TRIALS" =~ ^[1-4]$ ]]
-          extra=''
-          if [ "$CORE" = cps2 ]; then
-            extra='-d CPS2_PRG8 -d CPS2_OBJEXT -d CPS2_QSND24 -d JTFRAME_SDRAM_XL -u JTFRAME_SDRAM_LARGE -d CPS2_GFX64 -d CPS2_SCREXT -d CPS2_NATIVE128 -d CPS2_QSND32 -d CPS2_Z80_512 -d CPS2_PRG12 -d CPS2_Z80_1M -d CPS2_UNIFIED -d CPSPLUS_EXTENT -d CPSPLUS_TRK2048 -u JTFRAME_LF_BUFFER'
-          fi
           docker run --rm --platform linux/amd64 --network host --entrypoint /bin/bash \
-            -e CORE -e SKIP_STOCK=1 -e SEED -e TRIALS -e JTCORE_EXTRA="$extra" -v "$PWD":/jtcores \
+            -e CORE -e SKIP_STOCK=1 -e SEED -e TRIALS -v "$PWD":/jtcores \
             jotego/jtcore20@sha256:58a69912d36b33952253c6c7245bf80ada8ae000084a03e6479d46e9e913baec \
             /jtcores/.github/scripts/fitter_ab.sh /jtcores /jtcores/fitter_results
       - name: Record sources and tables
@@ -73,9 +68,9 @@ jobs:
           sudo cp "$dir/files.qip" "$dir/cfgstr.hex" fitter_results/ || true
           if [ "$CORE" = cps2 ]; then grep -F cps_slot_unit.sv "$dir/files.qip"
           else grep -F cps_early_unit.sv "$dir/files.qip"; fi
-          for table in $TABLES; do
-            cmp "modules/cpsplus/hdl/$table" "$dir/$table"
-            sha256sum "$dir/$table" | sudo tee -a fitter_results/table_hashes.txt
+          for table in modules/cpsplus/hdl/*.hex; do
+            cmp "$table" "$dir/$(basename "$table")"
+            sha256sum "$dir/$(basename "$table")" | sudo tee -a fitter_results/table_hashes.txt
           done
           git rev-parse HEAD | sudo tee fitter_results/source_revision.txt
           if [ -f build-source-check/receipt.json ]; then
