@@ -1,5 +1,7 @@
 // Each lane owns three 16 KiB pages. Fill only inactive ways. Publish the
 // tag after CRC, and discard a canceled fill even when its ACK arrives late.
+// A failed fill stops its lane until the lane is prepared again: the disk
+// has reported the slot (X17), so asking again would only fail again.
 module cps_slot_cache #(parameter integer BANK_BITS=2)(
     input wire clk, reset, flush, prepare, commit,
     input wire [BANK_BITS-1:0] target, input wire [15:0] xfade_bytes, input wire [127:0] row,
@@ -14,7 +16,7 @@ module cps_slot_cache #(parameter integer BANK_BITS=2)(
     reg [BANK_BITS-1:0] source[0:1];
     reg [13:0] tag[0:5], next_page[0:1], last[0:1], wrap[0:1];
     reg [5:0] valid;
-    reg [1:0] running, loops, finished;
+    reg [1:0] running, loops, finished, broken;
     reg live, busy, stale, turn;
     reg [2:0] destination;
     reg [1:0] first[0:1], tail[0:1], wraps[0:1];
@@ -26,8 +28,8 @@ module cps_slot_cache #(parameter integer BANK_BITS=2)(
         way=(lane ? 3'd3 : 3'd0)+{1'b0,k};
     endfunction
     wire incoming=~live;
-    wire [1:0] free_lane={running[1] && !finished[1] && !valid[way(1,tail[1])],
-                          running[0] && !finished[0] && !valid[way(0,tail[0])]};
+    wire [1:0] free_lane={running[1] && !finished[1] && !broken[1] && !valid[way(1,tail[1])],
+                          running[0] && !finished[0] && !broken[0] && !valid[way(0,tail[0])]};
     wire pick=free_lane[turn] ? turn : ~turn;
     wire [2:0] head=way(live,first[live]);
     wire [2:0] next_way=way(live,successor(first[live]));
@@ -56,13 +58,14 @@ module cps_slot_cache #(parameter integer BANK_BITS=2)(
         if(reset) begin
             valid<=0; running<=0; live<=0; busy<=0; stale<=0; turn<=0;
             first[0]<=0; first[1]<=0; tail[0]<=0; tail[1]<=0;
-            finished<=0;
+            finished<=0; broken<=0;
         end else begin
             if(accept) begin
                 busy<=1; stale<=0; turn<=~pick;
                 destination<=way(pick,tail[pick]);
             end
             if(done || failed) busy<=0;
+            if(failed && busy && !stale) broken[~turn]<=1;
             if(done && busy && !stale) begin
                 tag[destination]<=next_page[~turn];
                 valid[destination]<=1;
@@ -100,7 +103,7 @@ module cps_slot_cache #(parameter integer BANK_BITS=2)(
                 next_page[incoming]<=row[27:14];
                 last[incoming]<=endpoint[27:14]; wrap[incoming]<=restart[27:14];
                 wraps[incoming]<=row[127:126]; outro[incoming]<=end_file[27:14];
-                loops[incoming]<=|row[119:96]; finished[incoming]<=0;
+                loops[incoming]<=|row[119:96]; finished[incoming]<=0; broken[incoming]<=0;
             end
             if(commit) begin
                 live<=incoming;
@@ -108,7 +111,7 @@ module cps_slot_cache #(parameter integer BANK_BITS=2)(
                 if(busy) stale<=1;
             end
             if(flush) begin
-                running<=0; valid<=0; stale<=1;
+                running<=0; valid<=0; stale<=1; broken<=0;
             end
         end
     end

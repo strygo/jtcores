@@ -402,12 +402,8 @@ wire [15:0] ln_dout, ln_pxl, ln_data;
 
 `ifdef CPSPLUS
 // CPS+ arranged-audio DDR client (game <-> jtframe_mr_ddrmux)
-// Soundtrack slots: six image slots on CPS-2, five on CPS-1/CPS-1.5.
-`ifdef CPS2
-wire [142:0] slot_rx; wire [54:0] slot_tx;
-`else
-wire [139:0] slot_rx; wire [51:0] slot_tx;
-`endif
+// Soundtrack slots: six image slots (cps_slot_unit's rx and tx).
+wire [142:0] slot_rx; wire [62:0] slot_tx;
 `ifdef CPS2_UNIFIED
 wire cpsp_game_hold, cpsp_music_reset, cpsp_music_boot, cpsp_music_indirect;
 wire [31:0] cpsp_music_extent;

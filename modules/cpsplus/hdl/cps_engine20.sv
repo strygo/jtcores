@@ -12,7 +12,7 @@
 // The engine knows no game. Everything per game comes from the launcher
 // and the packs (CONTRACT_2_0.md). The core supplies its family's bus taps.
 module cps_engine20 #(
-    parameter integer SLOTS=6, BOOT_LIMIT=192000000, READ_LIMIT=48000000,
+    parameter integer SLOTS=6, BOOT_LIMIT=192000000, READ_LIMIT=768000000,
     // Launcher families this core serves: bit 1 CPS-1, bit 2 CPS-1.5, bit 3 CPS-2.
     parameter [3:0] FAMILIES=4'b1000
 )(
@@ -43,7 +43,11 @@ module cps_engine20 #(
     input wire request, input wire [2:0] bank, input wire [13:0] page,
     output wire accept, done, failed, store, output wire [10:0] word_addr, output wire [63:0] word_data,
     // Player.
-    output reg start, stop, output wire held, output wire [5:0] level, input wire finished
+    output reg start, stop, output wire held, output wire [5:0] level, input wire finished,
+    // The first reason a launcher or slot is out, for the OSD: who is 0
+    // (nothing to report), 1-SLOTS (that slot) or 7 (the launcher), with its
+    // rule. A launcher for another family reports rule 0.
+    output reg [2:0] status_who, output reg [5:0] status_rule
 );
     // ----------------------------------------------------------- launcher
     wire launched, auto_launch;
@@ -79,8 +83,8 @@ module cps_engine20 #(
     wire [SLOTS*13-1:0] rows_all;
     wire [SLOTS*2-1:0] replay_all;
     wire [SLOTS*16-1:0] stop_all;
-    wire [SLOTS*6-1:0] verbs_all;
-    wire row_fail, row_ready, fail_wr;
+    wire [SLOTS*6-1:0] verbs_all, why_all;
+    wire row_fail, row_ready, fail_wr, stuck;
     wire [127:0] row_raw;
     wire [12:0] row_got;
     wire [2:0] row_got_slot;
@@ -89,7 +93,8 @@ module cps_engine20 #(
     reg [2:0] row_slot;
     reg [12:0] row_cmd;
     cps_pack_disk #(.SLOTS(SLOTS),.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT)) u_disk(
-        .clk(clk), .powerup(powerup), .relaunch(relaunch), .armed(armed), .wanted(wanted),
+        .clk(clk), .powerup(powerup), .relaunch(relaunch), .soft_reset(game_reset),
+        .host_busy(rom_wr || catalog), .armed(armed), .wanted(wanted),
         .native_ready(native_ready), .mounted(mounted), .size(size), .ack(ack), .wr(sd_wr),
         .addr(sd_addr), .data(sd_data), .rd(rd), .lba(lba), .blocks(blocks), .hold(hold),
         .booted(booted), .admitted(admitted), .adm_start(adm_start), .adm_slot(adm_slot),
@@ -102,7 +107,24 @@ module cps_engine20 #(
         .request(request),
         .bank(bank), .page(page), .accept(accept), .done(done), .failed(failed),
         .store(store), .word_addr(word_addr), .word_data(word_data),
-        .fail_wr(fail_wr), .fail_slot(fail_slot));
+        .fail_wr(fail_wr), .fail_slot(fail_slot), .why_all(why_all), .stuck_out(stuck));
+
+    // OSD status. A launcher result counts once a launcher arrives after
+    // the board it was checked against.
+    reg judged;
+    integer w;
+    always @(posedge clk) begin
+        if(powerup || fresh) judged<=0;
+        else if(downloading && !catalog) judged<=1;
+        status_who<=0; status_rule<=0;
+        if(judged) begin
+            if(reject!=0 || !FAMILIES[family]) begin
+                status_who<=7; status_rule<=reject;
+            end else for(w=SLOTS;w>=1;w=w-1) if(why_all[(w-1)*6+:6]!=0) begin
+                status_who<=w[2:0]; status_rule<=why_all[(w-1)*6+:6];
+            end
+        end
+    end
 
     wire kt_we;
     wire [2:0] kt_slot, kt_data;

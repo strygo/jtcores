@@ -225,6 +225,13 @@ if [ $SKIP_COMPILE = FALSE ]; then
         ln -srf $MODULES/jt6295/hdl/jt6295_up4_soft.hex .
     fi
 
+    # CPS+ tables, read by name like the filters above
+    if [ -d $MODULES/cpsplus/hdl ]; then
+        for i in $MODULES/cpsplus/hdl/*.hex; do
+            ln -srf $i $(basename $i) || exit $?
+        done
+    fi
+
     # Link .hex files in hdl, if they exist
     for i in $PRJPATH/hdl/*.hex; do
         if [ -e "$i" ]; then

@@ -20,3 +20,8 @@ NOFIR
 
 [sidi]
 JTFRAME_NOSTA
+
+[+CPSPLUS]
+# CPS+ (modules/cpsplus): jtcore cps15 -mister -d CPSPLUS builds the
+# shipped core with the six-slot reader.
+JTFRAME_MR_STRLEN=4096

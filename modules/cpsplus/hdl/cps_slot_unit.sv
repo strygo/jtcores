@@ -1,19 +1,19 @@
 // CPS+ 2.0 soundtrack slots, shared by every family: the engine on the HPS
 // disks, the mailbox taps, the page cache and the OSD page. 96 MHz.
-//   CPS-2:   SLOTS=6, QSound mailbox.
-//   CPS-1.5: SLOTS=5, QSound mailbox.
-//   CPS-1:   SLOTS=5, byte latch (z80_latch).
-// Host pins are packed only across the generic JTFRAME game boundary:
+// Every core serves six slots: CPS-2 and CPS-1.5 through the QSound
+// mailbox, CPS-1 through the byte latch (z80_latch).
+// Host pins are packed only across the generic JTFRAME game boundary
+// (jtframe_mister slices the same layout):
 //   rx = {catalog, cat_wr, cat_addr, cat_data, mounted, size, ack, sd_wr,
 //         sd_addr, sd_data, osd[SLOTS:0]}
-//   tx = CPS-2 {0, !any, rd, lba, blocks, effective, ~present}
-//        early {rd, lba, blocks, !any, effective, ~present}
+//   tx = {status_rule[5:0], status_who[2:0], !any, rd, lba, blocks,
+//         effective, ~present}
 module cps_slot_unit #(
-    parameter integer SLOTS=6, BOOT_LIMIT=192000000, READ_LIMIT=48000000,
+    parameter integer SLOTS=6, BOOT_LIMIT=192000000, READ_LIMIT=768000000,
     // Launcher families this core serves: bit 1 CPS-1, bit 2 CPS-1.5, bit 3 CPS-2.
     parameter [3:0] FAMILIES=4'b1000,
     parameter integer RXW=2+27+8+SLOTS+64+SLOTS+1+14+8+SLOTS+1,
-    parameter integer TXW=SLOTS+32+6+9+(SLOTS==6 ? 2 : 0)
+    parameter integer TXW=9+1+SLOTS+32+6+3+SLOTS
 )(
     input wire clk, game_reset, native_ready, paused, frame,
     input wire [RXW-1:0] rx, output wire [TXW-1:0] tx,
@@ -60,16 +60,11 @@ module cps_slot_unit #(
         osd_key=0;
         for(b=SLOTS;b>=0;b=b-1) if(pressed[b]) osd_key=b[2:0];
     end
-    wire [2:0] effective;
-    // Menu mask: absent slots (set hides) and the active key for the "*"
-    // entry. CPS-2 hides the page with menumask[4] (set while no slot is
-    // present); the early page rows show while menumask[15] is set (some
-    // slot present), as in 1.x, so a stock build's zero mask hides them.
-    generate if(SLOTS==6) begin : g_cps2
-        assign tx={1'b0,!(|present),rd,lba,blocks,effective,~present};
-    end else begin : g_early
-        assign tx={rd,lba,blocks,|present,effective,~present};
-    end endgenerate
+    wire [2:0] effective, status_who;
+    wire [5:0] status_rule;
+    // Menu mask: absent slots (set hides), the active key for the "*"
+    // entry and the page rows (hidden while no slot is present).
+    assign tx={status_rule,status_who,!(|present),rd,lba,blocks,effective,~present};
 
     // QSound: the sound CPU's writes inside the mailbox, and injections.
     wire [1:0] family;
@@ -105,7 +100,8 @@ module cps_slot_unit #(
         .prepare(prepare), .commit(commit), .flush(flush), .target(target), .row(row),
         .primed(primed), .request(request), .bank(bank), .page(page), .accept(accept),
         .done(done), .failed(failed), .store(store), .word_addr(word_addr), .word_data(word_data),
-        .start(start), .stop(stop), .held(held), .level(level), .finished(finished));
+        .start(start), .stop(stop), .held(held), .level(level), .finished(finished),
+        .status_who(status_who), .status_rule(status_rule));
 
     // Crossfade tail bytes of the 7,200-sample window: half for a mono row.
     wire [15:0] tail_bytes=row[125] ? 16'd4050 : 16'd8100;

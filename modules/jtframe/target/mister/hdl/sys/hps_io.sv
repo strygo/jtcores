@@ -121,6 +121,11 @@ module hps_io #(parameter CONF_STR="", CONF_STR_BRAM=1, PS2DIV=0, WIDE=0, VDNUM=
 	input             info_req,
 	input       [7:0] info,
 
+	// Text the core supplies while the menu reads the config string:
+	// a string byte 0x80+k reads as the core's character k.
+	output      [6:0] conf_dyn_idx,
+	input       [7:0] conf_dyn_chr,
+
 	// SD config
 	output reg [VD:0] img_mounted,  // signaling that new image has been mounted
 	output reg        img_readonly, // mounted as read only. valid only for active bit in img_mounted
@@ -242,6 +247,7 @@ video_calc video_calc
 
 
 wire [7:0] conf_byte;
+assign conf_dyn_idx = conf_byte[6:0];
 generate
 	if(CONF_STR_BRAM) begin
 		confstr_rom #(CONF_STR, STRLEN) confstr_rom(.*, .conf_addr(byte_cnt - 1'd1));
@@ -406,7 +412,7 @@ always@(posedge clk_sys) begin : uio_block
 						end
 
 				// reading config string, returning a byte from string
-				'h14: if(byte_cnt <= STRLEN) io_dout[7:0] <= conf_byte;
+				'h14: if(byte_cnt <= STRLEN) io_dout[7:0] <= conf_byte[7] ? conf_dyn_chr : conf_byte;
 
 				// reading sd card status
 				'h16: if(!byte_cnt[MAX_W:2]) begin

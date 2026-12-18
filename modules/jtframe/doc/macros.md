@@ -5,6 +5,10 @@ Macro         |  Usage                  | Default Value
 CORENAME      | Core name               | Core's folder name
 GAMETOP       | Core's game module name | $CORENAME_game(_sdram)
 
+A `macros.def` section named `[+MACRO]` is read only when MACRO is already
+set, for example with `jtcore <core> -d MACRO`. It selects a build variant
+the same way a `[target]` section selects a target.
+
 # Macros for FPGA Synthesis
 
 Macro                    | Target  |  Usage
@@ -68,6 +72,7 @@ JTFRAME_MR_DDR           | MiSTer  | Defined internally when MiSTer DDR is used.
 JTFRAME_MR_DDRLOAD       | MiSTer  | ROM download process uses the DDR as proxy
 JTFRAME_MR_LF_BRAM       | MiSTer  | Use BRAM instead of DDR for JTFRAME_LF_BUFFER. Automatically set when JTFRAME_VERTICAL is also enabled
 JTFRAME_MR_FASTIO        | MiSTer  | 16-bit ROM load in MiSTer. Set by default if CLK96 is set
+JTFRAME_MR_STRLEN        | MiSTer  | Size of the config string ROM in hps_io, and of the padded cfgstr.hex (1024 by default)
 JTFRAME_NO_ANALOGIZER    | Pocket  | Disables analog video output and SNAC controllers through cartridge pins. Defined by default if JTFRAME_RELEASE is not defined
 JTFRAME_NO_DB15          | MiSTer  | Disables DB15 controller modules
 JTFRAME_NOSTA            |         | jtcore will not check STA and will produce a PASS regardless of it

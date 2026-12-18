@@ -99,6 +99,8 @@ Credits/Pause are handled differently in MiSTer vs MiST. For MiSTer, bit 12 sets
 
 Option visibility in MiSTer is controlled in [jtframe_mister.sv](../target/mister/jtframe_mister.sv) using the `status_menumask` variable.
 
+A MiSTer config string template can reserve core-supplied text with `{{ status N }}`, which emits N bytes 0x80 to 0x80+N-1. The menu reads the config string again each time it opens, and _hps_io_ replaces byte 0x80+k with the core's character k (`conf_dyn_idx`, `conf_dyn_chr`). CPS+ uses it for its status row. The string, padded with zeros, fills **JTFRAME_MR_STRLEN** bytes; _jtframe cfgstr_ fails if it does not fit.
+
 If **JTFRAME_OSD_VOL** is set, the dip_fxlevel inputs to the game module will vary according to the following table:
 
 OSD display | dip_fxlevel | Remarks

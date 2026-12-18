@@ -122,12 +122,8 @@ module jtframe_mister #(parameter
     output          DDRAM_WE,
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client (game side)
-// Soundtrack slots: six image slots on CPS-2, five on CPS-1/CPS-1.5.
-`ifdef CPS2
-    output [142:0] slot_rx, input [54:0] slot_tx,
-`else
-    output [139:0] slot_rx, input [51:0] slot_tx,
-`endif
+// Soundtrack slots: six image slots (cps_slot_unit's rx and tx).
+    output [142:0] slot_rx, input [62:0] slot_tx,
 `ifdef CPS2_UNIFIED
     output          cpsp_game_hold,
     output          cpsp_music_reset,
@@ -431,18 +427,14 @@ assign status_menumask[15:7] = slot_tx[8:0],
 `else
 assign status_menumask[15:7] = 0,
 `endif
-`ifdef CPS2
-       status_menumask[6]    = slot_tx[54], // CPS-2 soundtrack page visibility
-`else
        status_menumask[6]    = ~lightgun_en, // sinden lightgun borders
-`endif
        status_menumask[5]    = crop_ok, // video crop options
 `ifdef JTFRAME_ROTATE       // extra rotate options for vertical games
        status_menumask[4]    = ~vertical,  // shown for vertical games
        status_menumask[1]    = 1,   // hidden
 `else
-`ifdef CPS2
-       status_menumask[4]    = slot_tx[53],   // CPS-2 soundtrack page visibility
+`ifdef CPSPLUS
+       status_menumask[4]    = slot_tx[53],   // soundtrack page rows: no slot present
 `else
        status_menumask[4]    = 1,   // hidden
 `endif
@@ -573,31 +565,37 @@ assign joystick2 = joyusb_2;
     assign hps_din = ioctl_din;
 `endif
 
+// Core-supplied config string text ({{ status N }} in cfgstr)
+wire [6:0] conf_dyn_idx;
+wire [7:0] conf_dyn_chr;
+`ifdef CPSPLUS
+// The first reason a CPS+ launcher or slot is out (slot_tx[62:54])
+cps_osd_status u_cps_status(
+    .clk  ( clk_rom          ),
+    .who  ( slot_tx[56:54]   ),
+    .rule ( slot_tx[62:57]   ),
+    .idx  ( conf_dyn_idx     ),
+    .chr  ( conf_dyn_chr     )
+);
+`else
+assign conf_dyn_chr = 8'h20;
+`endif
+
 `ifdef CPSPLUS
 wire [127:0] full_status;
-`ifdef CPS2
 wire [6:0] disk_mount, disk_ack;
-`else
-wire [5:0] disk_mount, disk_ack;
-`endif
 wire [63:0] disk_size;
 wire [13:0] disk_addr;
 wire disk_wr;
 wire [7:0] disk_data;
 assign status=full_status[63:0];
 assign slot_rx={hps_download && hps_index[7:0]==8'd6,hps_wr,hps_addr,hps_dout,
-`ifdef CPS2
                 disk_mount[6:1],disk_size,disk_ack[6:1],disk_wr,disk_addr,disk_data,full_status[70:64]};
 hps_io #(
-    .VDNUM(7),.STRLEN(4096),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
-`else
-                disk_mount[5:1],disk_size,disk_ack[5:1],disk_wr,disk_addr,disk_data,full_status[69:64]};
-hps_io #(
-    .VDNUM(6),.STRLEN(4096),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
-`endif
+    .VDNUM(7),.STRLEN(`JTFRAME_MR_STRLEN),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
 `else
 hps_io #(
-    .STRLEN(1024),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
+    .STRLEN(`JTFRAME_MR_STRLEN),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
 `endif
 ) u_hps_io
 (
@@ -611,6 +609,8 @@ hps_io #(
     .status          ( status         ),
 `endif
     .status_menumask ( status_menumask),
+    .conf_dyn_idx    ( conf_dyn_idx   ),
+    .conf_dyn_chr    ( conf_dyn_chr   ),
     .gamma_bus       ( gamma_bus      ),
     .direct_video    ( direct_video   ),
     .forced_scandoubler(force_scan2x  ),
@@ -638,15 +638,9 @@ hps_io #(
 `ifdef CPSPLUS
     .ioctl_rd(),
     // Read-only image slots. Cartridge-save builds are outside this profile.
-`ifdef CPS2
     .sd_lba('{32'd0,slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15]}),
     .sd_blk_cnt('{6'd0,slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9]}),
     .sd_rd({slot_tx[52:47],1'b0}), .sd_wr(7'd0), .sd_ack(disk_ack),
-`else
-    .sd_lba('{32'd0,slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15],slot_tx[46:15]}),
-    .sd_blk_cnt('{6'd0,slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9],slot_tx[14:9]}),
-    .sd_rd({slot_tx[51:47],1'b0}), .sd_wr(6'd0), .sd_ack(disk_ack),
-`endif
     .sd_buff_addr(disk_addr), .sd_buff_dout(disk_data), .sd_buff_wr(disk_wr),
     .sd_buff_din('{default:8'b0}), .img_mounted(disk_mount), .img_size(disk_size),
 `else

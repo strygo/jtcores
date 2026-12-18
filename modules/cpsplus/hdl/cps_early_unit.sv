@@ -1,13 +1,13 @@
-// CPS-1 and CPS-1.5 soundtrack slots: the shared CPS+ 2.0 slot unit on five
+// CPS-1 and CPS-1.5 soundtrack slots: the shared CPS+ 2.0 slot unit on six
 // HPS disks (port 0 stays JTFRAME's) and the shared slot player. The
 // resident player keeps the board whenever no 2.0 launcher armed the unit:
 // every output then equals its legacy input.
 module cps_early_unit #(
     parameter bit QSOUND=0,
-    parameter integer BOOT_LIMIT=192000000, READ_LIMIT=48000000
+    parameter integer BOOT_LIMIT=192000000, READ_LIMIT=768000000
 )(
     input wire clk, reset, native_ready, pause, cen_sample, cen_frame,
-    input wire [139:0] rx, output wire [51:0] tx,
+    input wire [142:0] rx, output wire [62:0] tx,
     input wire rom_wr, input wire [26:0] rom_addr, input wire [7:0] rom_data,
     // 68000: the CPS-1 latch or the QSound mailbox byte writes.
     input wire game_wr, input wire [23:0] game_addr, input wire [7:0] game_data,
@@ -29,7 +29,7 @@ module cps_early_unit #(
     wire [63:0] mem_data;
     wire [5:0] level;
     wire [127:0] row;
-    cps_slot_unit #(.SLOTS(5),.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT),
+    cps_slot_unit #(.SLOTS(6),.BOOT_LIMIT(BOOT_LIMIT),.READ_LIMIT(READ_LIMIT),
         .FAMILIES(QSOUND ? 4'b0100 : 4'b0010)) slots(
         .clk(clk), .game_reset(reset), .native_ready(native_ready), .paused(pause),
         .frame(cen_frame), .rx(rx), .tx(tx), .rom_wr(rom_wr), .rom_addr(rom_addr),

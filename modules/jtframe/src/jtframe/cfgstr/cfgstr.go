@@ -24,6 +24,7 @@ import (
     "fmt"
     "log"
     "os"
+    "path/filepath"
     "strconv"
     "strings"
     "text/template"
@@ -51,7 +52,7 @@ func (cfg Config)dump_macros(def map[string]string) error {
     switch cfg.Output {
     case "cfgstr": {
         cfgstr, e := cfg.make_cfgstr(def); if e!=nil { return e }
-        dump_cfgstr(cfgstr)
+        if e = dump_cfgstr(cfgstr, def); e!=nil { return e }
         // show the config string
         if Verbose {
             fmt.Printf("def.Config for target %s (%d bits)\n\n", cfg.Target, len(cfgstr)*8)
@@ -100,7 +101,9 @@ func (cfg Config)make_cfgstr(def map[string]string) (cfgstr string, e error) {
     } else {
         tpath = cfg.Template
     }
-    t, e := template.ParseFiles(tpath); if e!=nil { return "",e }
+    t, e := template.New(filepath.Base(tpath)).Funcs(template.FuncMap{
+        "status": status_text,
+    }).ParseFiles(tpath); if e!=nil { return "",e }
     var buffer bytes.Buffer
     if e = t.Execute(&buffer, def); e!= nil { return "",e }
     cfgstr = buffer.String()
@@ -117,24 +120,48 @@ func (cfg Config)make_cfgstr(def map[string]string) (cfgstr string, e error) {
     return cfgstr,nil
 }
 
-func dump_cfgstr(cfgstr string) {
+// status_text reserves n characters of text that the core supplies while
+// the menu is read: bytes 0x80+k, which hps_io replaces with the core's
+// character k (conf_dyn_idx, conf_dyn_chr).
+func status_text(n int) (string, error) {
+    if n < 1 || n > 128 {
+        return "", fmt.Errorf("cfgstr: status width %d out of range", n)
+    }
+    b := make([]byte, n)
+    for k := range b {
+        b[k] = byte(0x80 + k)
+    }
+    return string(b), nil
+}
+
+// dump_cfgstr writes the string byte by byte and pads it to the length
+// hps_io is built with (JTFRAME_MR_STRLEN).
+func dump_cfgstr(cfgstr string, def map[string]string) error {
+    strlen := 1024
+    if v, ok := def["JTFRAME_MR_STRLEN"]; ok {
+        n, e := strconv.Atoi(v)
+        if e != nil { return fmt.Errorf("cfgstr: JTFRAME_MR_STRLEN=%s: %w", v, e) }
+        strlen = n
+    }
+    if len(cfgstr) >= strlen {
+        return fmt.Errorf("cfgstr: the string takes %d bytes, more than JTFRAME_MR_STRLEN=%d allows", len(cfgstr)+1, strlen)
+    }
     f, err := os.Create("cfgstr.hex")
     if err != nil {
         log.Fatal(err)
     }
     defer f.Close()
-    for k, c := range cfgstr {
+    for k := 0; k < strlen; k++ {
+        var c byte
+        if k < len(cfgstr) {
+            c = cfgstr[k]
+        }
         fmt.Fprintf(f, "%02X ", c)
         if k&0xf == 0xf {
             fmt.Fprintln(f, "")
         }
     }
-    for k := len(cfgstr); k < 4096; k++ {
-        fmt.Fprintf(f, "00 ")
-        if k&0xf == 0xf {
-            fmt.Fprintln(f, "")
-        }
-    }
+    return nil
 }
 
 func dump_bash(def map[string]string) {

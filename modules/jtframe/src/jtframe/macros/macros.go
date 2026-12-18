@@ -40,6 +40,7 @@ import (
 // each section is marked with [target-name]
 // multiple valid targets can be listed separated with | as in [sidi|mister]
 // Glob (use of * and ?) matching will select the current target
+// [+MACRO] selects a section when MACRO is already set, as with -d MACRO
 func extract_section(line string, target string, section *string) (bool, error) {
 	if line[0] != '[' {
 		return false, nil
@@ -51,6 +52,13 @@ func extract_section(line string, target string, section *string) (bool, error) 
 	sections := strings.Split(strings.TrimSpace(line[1:idx]), "|")
 	for _, name := range sections {
 		*section = strings.TrimSpace(name)
+		if len(*section) > 1 && (*section)[0] == '+' {
+			if IsSet((*section)[1:]) {
+				*section = target
+				return true, nil
+			}
+			continue
+		}
 		found, e := filepath.Match(*section, target)
 		if found {
 			*section = target
@@ -345,6 +353,7 @@ func fill_defaults(core, target string) {
 		"JTFRAME_LF_VW":         "8",
 		"JTFRAME_SHIFT":         "0",
 		"JTFRAME_MR_FASTIO":     "0",
+		"JTFRAME_MR_STRLEN":     "1024",
 		"JTFRAME_SIGNED_SND":    "1",
 		"JTFRAME_TIMESTAMP":     fmt.Sprintf("%d", time.Now().Unix()),
 		"CORENAME":              core,

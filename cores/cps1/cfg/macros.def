@@ -9,3 +9,8 @@ JTFRAME_DIAL
 JTFRAME_DIAL_EMUSENS=128
 
 JTFRAME_OSD_VOL
+
+[+CPSPLUS]
+# CPS+ (modules/cpsplus): jtcore cps1 -mister -d CPSPLUS builds the
+# shipped core with the six-slot reader.
+JTFRAME_MR_STRLEN=4096
