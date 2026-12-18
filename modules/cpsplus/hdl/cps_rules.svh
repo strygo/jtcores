@@ -10,7 +10,8 @@ localparam [5:0] R_NONE=0,
     R_B1=29, R_B2=30, R_B4=31, R_B5=32, R_R1=33,
     R_X1=34, R_X2=35, R_X3=36, R_X4=37, R_X5=38, R_X6=39, R_X7=40, R_X8=41, R_X9=42,
     R_X10=43, R_X11=44, R_X12=45, R_X13=46, R_X14=47, R_X15=48, R_X16=49, R_X17=50,
-    R_F1=51, R_V1=52, R_D1=53, R_D2=54, R_D3=55, R_D4=56, R_D5=57, R_D6=58, R_D7=59, R_D8=60;
+    R_F1=51, R_V1=52, R_D1=53, R_D2=54, R_D3=55, R_D4=56, R_D5=57, R_D6=58, R_D7=59, R_D8=60,
+    R_D9=61, R_D10=62;
 `ifdef SIMULATION
 reg [63:0] rules_off;
 initial if(!$value$plusargs("rules_off=%h", rules_off)) rules_off=0;

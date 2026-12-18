@@ -313,7 +313,7 @@ module cps_contract #(parameter integer SLOTS=6)(
         caps=count!=0 ? 4'd7 : 4'd0;
         for(i=1;i<=SLOTS;i=i+1) begin
             if(`CPS_ON(R_D5) ? healthy[i] : admitted[i]) avail[i]=1'b1;
-            if(healthy[i] && companions[i-1]) caps[3]=1'b1;
+            if(healthy[i] && companions[i-1] && `CPS_ON(R_D9)) caps[3]=1'b1;
         end
         if(!`CPS_ON(R_D3)) caps=4'd7;
         pend_v=sreq_valid ? sreq_key : 16'hffff;
@@ -410,8 +410,8 @@ module cps_contract #(parameter integer SLOTS=6)(
                 end
             end
             S_INIT: begin
-                selected<=auto_launch && admitted[1] ? 5'd1 : 5'd0;
-                applied<=auto_launch && admitted[1] ? 5'd1 : 5'd0;
+                selected<=auto_launch && admitted[1] && `CPS_ON(R_D10) ? 5'd1 : 5'd0;
+                applied<=auto_launch && admitted[1] && `CPS_ON(R_D10) ? 5'd1 : 5'd0;
                 if(have_host && !byte_latch) shadow[h_hs]<=h_ready;
                 latch<=have_host && byte_latch ? h_idle : 8'hff;
                 st<=S_PUBLISH;
