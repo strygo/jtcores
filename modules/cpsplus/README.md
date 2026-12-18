@@ -109,15 +109,21 @@ from each slot's LBA 0 read and serves the rows through the config
 string's core text. A status row names the first reason a launcher or
 slot is out.
 
-The chosen key is written back to status bits 71-73, so *Save settings*
-keeps it per game, and the controller selects it again at the first
-frame after boot if that slot is admitted; otherwise the game starts on
-Original. Limits:
+The chosen key is written back to status bits 71-73, with bit 74 set to
+mark it as saved, so *Save settings* keeps it per game. At the first
+frame after boot the controller starts on (D12):
 
-* A companion launcher keeps its automatic slot-1 start.
+1. the saved key, if it is Original or an admitted slot;
+2. otherwise the lowest-numbered admitted slot;
+3. otherwise Original.
+
+A key is saved when bit 74 or the key is set, so a pack saved by an
+earlier core still counts; a saved Original needs bit 74. Limits:
+
+* A companion launcher keeps its automatic slot-1 start (D10) and ignores
+  the saved key.
 * A selection a game makes in its own menu (Audio 1.x, D8) is not saved.
 * After a machine reset the controller keeps its own selection (X18),
-  which can be a game's selection.
-* A saved key whose slot is no longer admitted (a missing pack, or a
-  launcher with fewer slots) starts on Original.
+  which can be a game's selection, while that is Original or an admitted
+  slot; otherwise the start choice applies again.
 

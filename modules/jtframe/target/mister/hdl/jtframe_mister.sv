@@ -123,7 +123,7 @@ module jtframe_mister #(parameter
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client (game side)
 // Soundtrack slots: six image slots (cps_slot_unit's rx and tx).
-    output [145:0] slot_rx, input [62:0] slot_tx,
+    output [146:0] slot_rx, input [62:0] slot_tx,
 `ifdef CPS2_UNIFIED
     output          cpsp_game_hold,
     output          cpsp_music_reset,
@@ -579,7 +579,8 @@ wire [7:0] disk_data;
 assign status=full_status[63:0];
 // Soundtrack page: the slots' pack titles, the active key's marker, the
 // status row (the first reason a launcher or slot is out), and the chosen
-// key written back to status[73:71]. A trigger bit reads 0 when written back.
+// key written back to status[73:71] with the saved flag status[74] (D12). A
+// trigger bit reads 0 when written back.
 wire [2:0] cps_chosen;
 wire       cps_status_set;
 cps_osd_page u_cps_page(
@@ -597,13 +598,13 @@ cps_osd_page u_cps_page(
     .idx      ( conf_dyn_idx     ),
     .chr      ( conf_dyn_chr     ),
     .osd      ( full_status[70:64] ),
-    .saved    ( full_status[73:71] ),
+    .saved    ( full_status[74:71] ),
     .chosen   ( cps_chosen       ),
     .save     ( cps_status_set   )
 );
-wire [127:0] cps_status_in = {full_status[127:74], cps_chosen, 7'd0, full_status[63:0]};
+wire [127:0] cps_status_in = {full_status[127:75], 1'b1, cps_chosen, 7'd0, full_status[63:0]};
 assign slot_rx={hps_download && hps_index[7:0]==8'd6,hps_wr,hps_addr,hps_dout,
-                disk_mount[6:1],disk_size,disk_ack[6:1],disk_wr,disk_addr,disk_data,full_status[73:64]};
+                disk_mount[6:1],disk_size,disk_ack[6:1],disk_wr,disk_addr,disk_data,full_status[74:64]};
 `else
 assign conf_dyn_chr = 8'h20;
 `endif

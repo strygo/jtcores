@@ -22,14 +22,14 @@
 // Host pins are packed only across the generic JTFRAME game boundary
 // (jtframe_mister slices the same layout):
 //   rx = {catalog, cat_wr, cat_addr, cat_data, mounted, size, ack, sd_wr,
-//         sd_addr, sd_data, saved_key[2:0], osd[SLOTS:0]}
+//         sd_addr, sd_data, saved_key[3:0], osd[SLOTS:0]}
 //   tx = {status_rule[5:0], status_who[2:0], !any, rd, lba, blocks,
 //         effective, ~present}
 module cps_slot_unit #(
     parameter integer SLOTS=6, BOOT_LIMIT=192000000, READ_LIMIT=768000000,
     // Launcher families this core serves: bit 1 CPS-1, bit 2 CPS-1.5, bit 3 CPS-2.
     parameter [3:0] FAMILIES=4'b1000,
-    parameter integer RXW=2+27+8+SLOTS+64+SLOTS+1+14+8+3+SLOTS+1,
+    parameter integer RXW=2+27+8+SLOTS+64+SLOTS+1+14+8+4+SLOTS+1,
     parameter integer TXW=9+1+SLOTS+32+6+3+SLOTS
 )(
     input wire clk, game_reset, native_ready, paused, frame,
@@ -62,7 +62,7 @@ module cps_slot_unit #(
     // The host bus, registered once at the unit's edge.
     reg [RXW-1:0] rx_q=0;
     always @(posedge clk) rx_q<=rx;
-    wire [2:0] saved_key;
+    wire [3:0] saved_key;
     assign {catalog,cat_wr,cat_addr,cat_data,mounted,size,ack,sd_wr,sd_addr,sd_data,saved_key,osd}=rx_q;
     // Power-up pulse: the first cycles after configuration.
     reg [1:0] age=0;

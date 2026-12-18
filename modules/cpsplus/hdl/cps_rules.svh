@@ -31,7 +31,7 @@ localparam [5:0] R_NONE=0,
     R_D9=61, R_D10=62;
 // Rules the RTL never reports as a rejection; codes past the 6-bit range
 // only switch the rule off in simulation.
-localparam [6:0] R_B6=64, R_X18=65, R_F2=66, R_D11=67;
+localparam [6:0] R_B6=64, R_X18=65, R_F2=66, R_D11=67, R_D12=68;
 `ifdef SIMULATION
 reg [127:0] rules_off;
 initial if(!$value$plusargs("rules_off=%h", rules_off)) rules_off=0;

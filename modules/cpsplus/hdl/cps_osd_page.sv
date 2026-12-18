@@ -41,9 +41,10 @@ module cps_osd_page #(parameter integer NAME=26)(
     input wire [3:0] field, input wire [6:0] idx,
     output reg [7:0] chr,
     // The page's rows are triggers T[64+key] (osd). A choice is written back
-    // as saved (status[73:71]) once the trigger has cleared; Main keeps it
-    // with the game's settings and the core selects it again at boot.
-    input wire [6:0] osd, input wire [2:0] saved,
+    // as saved (status[73:71], with the saved flag status[74]) once the
+    // trigger has cleared; Main keeps it with the game's settings and the
+    // core selects it again at boot (D12).
+    input wire [6:0] osd, input wire [3:0] saved,
     output reg [2:0] chosen=0, output reg save=0
 );
     localparam [13:0] TITLE=14'h18, TITLE_END=14'h57;
@@ -99,7 +100,7 @@ module cps_osd_page #(parameter integer NAME=26)(
             want<=1;
         end else if(want && osd==0) begin
             want<=0;
-            save<=chosen!=saved;
+            save<=!saved[3] || chosen!=saved[2:0];
         end
     end
 

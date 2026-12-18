@@ -34,10 +34,10 @@
 module cps_contract #(parameter integer SLOTS=6)(
     input wire clk, reset,
     input wire machine,                // with reset: a machine reset (X18), not a relaunch
-    // MiSTer: the key the player chose for this game last time, selected at
-    // the first frame when that slot is admitted. A companion launcher keeps
-    // its automatic slot-1 start; a machine reset keeps its own selection.
-    input wire [2:0] boot_key,
+    // MiSTer start choice (D12): {saved, key} as Main kept them for this
+    // game (status[74:71]). A key is saved when the flag or the key is set;
+    // a saved Original needs the flag.
+    input wire [3:0] boot_key,
     input wire ready,                  // launcher checked and every slot admitted
     // Launcher.
     input wire [1:0] family, input wire auto_launch, input wire [2:0] count,
@@ -232,6 +232,19 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg reset_l=1, keep_valid=0;
     reg [15:0] keep_key;
     reg [15:0] sreq_key;
+    // D12. MiSTer start choice for a launcher that is not automatic: the
+    // saved key when it is Original or an admitted slot, otherwise the
+    // lowest admitted slot, otherwise Original.
+    wire       saved_set=boot_key[3] || boot_key[2:0]!=0;
+    wire       saved_ok=saved_set && (boot_key[2:0]==0 || (boot_key[2:0]<=SLOTS && admitted[boot_key[2:0]]));
+    reg  [2:0] first_key;
+    integer    fk;
+    always @* begin
+        first_key=0;
+        for(fk=SLOTS;fk>=1;fk=fk-1) if(admitted[fk]) first_key=fk[2:0];
+    end
+    wire [2:0] start_key=saved_ok ? boot_key[2:0] : first_key;
+    wire       keep_ok=!`CPS_ON(R_D12) || keep_key==0 || (keep_key<=SLOTS && admitted[keep_key[2:0]]);
 
     // ------------------------------------------------------- sequencer
     localparam [6:0]
@@ -448,10 +461,12 @@ module cps_contract #(parameter integer SLOTS=6)(
                 applied<=auto_launch && admitted[1] && `CPS_ON(R_D10) ? 5'd1 : 5'd0;
                 // After a machine reset the kept key is a host selection
                 // again, applied at the first frame (X18).
-                if(keep_valid && keep_key!=(auto_launch && admitted[1] && `CPS_ON(R_D10) ? 16'd1 : 16'd0)) begin
+                // D12: a kept key that is no longer admitted gives way to
+                // the start choice.
+                if(keep_valid && keep_ok && keep_key!=(auto_launch && admitted[1] && `CPS_ON(R_D10) ? 16'd1 : 16'd0)) begin
                     sreq_valid<=1; sreq_key<=keep_key; sreq_host<=1;
-                end else if(!keep_valid && !auto_launch && boot_key!=0 && boot_key<=SLOTS && admitted[boot_key]) begin
-                    sreq_valid<=1; sreq_key<={13'd0,boot_key}; sreq_host<=1;
+                end else if((!keep_valid || !keep_ok) && !auto_launch && `CPS_ON(R_D12) && start_key!=0) begin
+                    sreq_valid<=1; sreq_key<={13'd0,start_key}; sreq_host<=1;
                 end
                 keep_valid<=0;
                 if(have_host && !byte_latch) shadow[h_hs]<=h_ready;
