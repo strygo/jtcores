@@ -48,6 +48,24 @@ catch {
         -multi_corner -file [file rootname $out]_endpoints.rpt
 }
 
+# One full path for each failing destination register group (its name
+# without bit indices), so every family of failing logic is shown.
+catch {
+    set seen [dict create]
+    set fam [file rootname $out]_families.rpt
+    file delete -force $fam
+    foreach_in_collection p [get_timing_paths -setup -npaths 20000 -nworst 1 -less_than_slack 0] {
+        set to [get_node_info -name [get_path_info -to $p]]
+        regsub -all {\[[0-9]+\]} $to {} key
+        regsub -all {~[A-Za-z0-9_]+} $key {} key
+        if {[dict exists $seen $key]} { continue }
+        dict set seen $key 1
+        if {[dict size $seen] > 120} { break }
+        report_timing -setup -to [get_path_info -to $p] -npaths 1 -detail full_path \
+            -multi_corner -append -file $fam
+    }
+}
+
 # Report only. Keep the project constraints and clocks intact.
 set report48 [file rootname $out]_48mhz.rpt
 foreach_in_collection clk [get_clocks *] {
