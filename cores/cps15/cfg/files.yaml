@@ -16,6 +16,7 @@ cpsplus:
       - cps_early_unit.sv
       - cps_slot_unit.sv
       - cps_osd_status.sv
+      - cps_pack_volume.sv
       - cps_engine20.sv
       - cps_launch20.sv
       - cps_pack_admit.sv

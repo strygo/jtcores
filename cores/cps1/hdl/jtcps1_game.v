@@ -432,34 +432,16 @@ jtframe_frac_cen #(.W(2), .WC(27)) u_cpsp_cen(
     .cenb   (                    )
 );
 
-// Shift-only attenuation, REGISTERED: feeding a 4-way mux straight into the
-// mixer cost ~0.44 ns of setup slack on jtcps15 (stock +0.152 -> cpsplus
-// -0.441).  One clock of latency (~10 ns) is inaudible at a 48 kHz sample
-// rate and keeps the audio path out of the critical path.
-// Steps are 100/125/150/75 %.  The boost steps can push a near-full-scale
-// sample past 16 bits, so the sum is formed 18 bits wide and SATURATED.
-// Letting it wrap would turn a loud passage into a click at the wrap point,
-// which is a far worse artefact than the clipping it replaces.
-wire signed [17:0] cpsp_lx = {{2{cpsp_l[15]}}, cpsp_l};
-wire signed [17:0] cpsp_rx = {{2{cpsp_r[15]}}, cpsp_r};
-
-function signed [15:0] sat( input signed [17:0] v );
-    // 16'sh8000 rather than -16'sd32768: the decimal form asks for 32768 in a
-    // SIGNED 16-bit literal, which overflows and only lands on -32768 by way of
-    // two's-complement wrap.  Quartus reports that as "constant value overflow".
-    sat = ( v >  18'sd32767 ) ? 16'sh7fff :
-          ( v < -18'sd32768 ) ? 16'sh8000 : v[15:0];
-endfunction
-
-reg signed [15:0] cpsp_lv, cpsp_rv;
-always @(posedge clk) begin
-    case( cpsp_vol )
-        2'd0: begin cpsp_lv <= cpsp_l;                          cpsp_rv <= cpsp_r;                         end
-        2'd1: begin cpsp_lv <= sat(cpsp_lx + (cpsp_lx>>>2));    cpsp_rv <= sat(cpsp_rx + (cpsp_rx>>>2));   end
-        2'd2: begin cpsp_lv <= sat(cpsp_lx + (cpsp_lx>>>1));    cpsp_rv <= sat(cpsp_rx + (cpsp_rx>>>1));   end
-        default: begin cpsp_lv <= cpsp_l - (cpsp_l>>>2);        cpsp_rv <= cpsp_r - (cpsp_r>>>2);          end
-    endcase
-end
+// Pack Volume (contract V1): one registered stage, shared by every CPS+ core.
+wire signed [15:0] cpsp_lv, cpsp_rv;
+cps_pack_volume u_pack_volume(
+    .clk  ( clk      ),
+    .step ( cpsp_vol ),
+    .l_in ( cpsp_l   ),
+    .r_in ( cpsp_r   ),
+    .l_out( cpsp_lv  ),
+    .r_out( cpsp_rv  )
+);
 // CPS+ debug read-out taps.  Declared unconditionally so the tap instance
 // below has something to drive in every build; without CPSPLUS_DBG they are
 // simply unused and optimise away.
