@@ -1,8 +1,25 @@
+/*  This file is part of JTCORES.
+    JTCORES program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    JTCORES program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with JTCORES.  If not, see <http://www.gnu.org/licenses/>.
+
+    Author: Steve Gordon
+    Date: 17-12-2026 */
+
 /* CPS+ — cps_slot_top (CPS-2 six-slot reader): trigger + pack loader/DDR backend + player
     ===============================================================
 
     Thin wrapper wiring the three CPS+ modules together.  This is the
-    single module a game top (jtcps2_game / jtcps15_game) instantiates;
+    single module the CPS-2 game top (jtcps2_game) instantiates;
     see modules/cpsplus/README.md for the exact hookup.
 
         68K bus tap ─▶ cpsplus_trigger ──evt_*──▶ cpsplus_ddr ◀─▶ DDRAM
@@ -135,8 +152,6 @@ wire [15:0] resident_rate;
 // CPS+ 2.0 rows: stream type 0 (ADX), four rate codes, one crossfade window
 // of 7,200 samples (P9). The controller's level replaces the fade engine.
 // The rate changes at commit, never during incoming prefill.
-wire [15:0] slot_window=16'd7200;
-wire pcm_slot=1'b0;
 wire [1:0] rate_code=slot_row[123:122];
 wire [15:0] slot_rate=rate_code==1 ? 44100 : rate_code==2 ? 32000 : rate_code==3 ? 37800 : 48000;
 wire [15:0] slot_c1=rate_code==1 ? 7334 : rate_code==2 ? 7034 : rate_code==3 ? 7200 : 7400;
@@ -274,7 +289,8 @@ cpsplus_ddr #(
 );
 
 wire signed [15:0] pl_audio_l, pl_audio_r;   // player audio (declared before use)
-cps_slot_player u_player (.trk_window(slot_mode ? slot_window : 16'd7200),
+// Both paths use the one 7,200-sample crossfade window.
+cps_slot_player u_player (.trk_window(16'd7200),
     .rst            ( rst_i           ),
     .clk            ( clk           ),
     .cen_sample     ( cen_sample    ),
@@ -287,15 +303,15 @@ cps_slot_player u_player (.trk_window(slot_mode ? slot_window : 16'd7200),
     .trk_loop_start ( slot_mode ? ({8'd0,slot_row[87:64]}) : (trk_lstart) ),
     .trk_loop_end ( slot_mode ? ({8'd0,slot_row[119:96]}) : (trk_lend) ),
     .trk_stereo ( slot_mode ? (!slot_row[125]) : (trk_stereo) ),
-    .trk_codec ( slot_mode ? (pcm_slot) : (trk_codec) ),
+    .trk_codec ( slot_mode ? 1'b0 : (trk_codec) ),   // 2.0 rows are ADX
     .trk_gain ( slot_mode ? (slot_row[62:56]) : (trk_gain) ),
     .trk_c1 ( slot_mode ? (slot_c1) : (trk_c1) ),
     .trk_c2 ( slot_mode ? (slot_c2) : (trk_c2) ),
     .trig_gain ( slot_mode ? (slot_row[94:88]) : (trig_gain) ),
     .trk_xfade_en ( slot_mode ? (slot_row[124]) : (trk_xfade_en) ),
     .trk_loop_cnt ( slot_mode ? (slot_row[127:126]) : (trk_loop_cnt) ),
-    .trk_loop_start_smp ( slot_mode ? pcm_slot ? {10'd0,slot_row[87:66]} : slot_ls : trk_lstart_smp ),
-    .trk_loop_end_smp   ( slot_mode ? pcm_slot ? {10'd0,slot_row[119:98]} : slot_le : trk_lend_smp ),
+    .trk_loop_start_smp ( slot_mode ? slot_ls : trk_lstart_smp ),
+    .trk_loop_end_smp   ( slot_mode ? slot_le : trk_lend_smp ),
     .fade_law ( slot_mode ? 2'd0 : (fade_law) ),
     .fade_const1 ( slot_mode ? 32'd0 : (fade_const1) ),
     .fade_const2 ( slot_mode ? 32'd0 : (fade_const2) ),

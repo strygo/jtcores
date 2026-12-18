@@ -1,3 +1,20 @@
+/*  This file is part of JTCORES.
+    JTCORES program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    JTCORES program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with JTCORES.  If not, see <http://www.gnu.org/licenses/>.
+
+    Author: Steve Gordon
+    Date: 13-12-2026 */
+
 // Each lane owns three 16 KiB pages. Fill only inactive ways. Publish the
 // tag after CRC, and discard a canceled fill even when its ACK arrives late.
 // A failed fill stops its lane until the lane is prepared again: the disk

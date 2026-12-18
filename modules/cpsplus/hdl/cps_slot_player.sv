@@ -1,3 +1,20 @@
+/*  This file is part of JTCORES.
+    JTCORES program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    JTCORES program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with JTCORES.  If not, see <http://www.gnu.org/licenses/>.
+
+    Author: Steve Gordon
+    Date: 16-12-2026 */
+
 /* CPS+ — track playback datapath (mdp_audio heritage, see ASSESSMENT §6.2
     and research/msu1_mister_stack.md §5).
 
@@ -58,7 +75,7 @@
     could starve.
 
     Loop crossfade (PACK_FORMAT.md v1 §Loop crossfade).  For tracks flagged
-    trk_xfade_en the stored ADX is byte-exact but retains XFADE_N extra
+    trk_xfade_en the stored ADX is byte-exact but retains N extra
     samples of natural continuation past loop_end (the "tail").  Playback is
     seamless without re-encoding:
       * the feed decodes linearly through loop_end into the tail
@@ -71,7 +88,8 @@
         pass, then blends each tail sample with the matching head sample
         with an equal-power cos/sin weighting
         out[k] = w_out(k)*tail[k] + w_in(k)*head[k], k=0..N-1,
-        w_out(k)=cos((k+0.5)/N*pi/2), w_in(k)=sin(...) (Q15 LUT, XF_LUT_FILE).
+        w_out(k)=cos((k+0.5)/N*pi/2), w_in(k)=sin(...) (Q15 slopes in
+        cps_slot_weights.hex). N is trk_window: 7,200 samples in CPS+ 2.0.
     The blend lives entirely in the audio-output stage (audio-rate, huge
     slack); the feed change is only the wrap/snapshot point offset, so the
     memory address path is untouched.  trk_xfade_en=0 is bit-identical to
@@ -81,11 +99,7 @@
 module cps_slot_player #(parameter
     FIFO_AW        = 8,     // FIFO depth = 2**FIFO_AW sample pairs
     PREFILL        = 9'd128,// pairs buffered before output unmutes
-    RESTORE_FRAMES = 8,     // restore-volume ramp length (frame ticks)
-    XFADE_N        = 48000,  // loop crossfade length in samples; must be a
-                            // multiple of 32 and equal the pack header
-                            // xfade_samples (the LUT below is built for it)
-    XF_LUT_FILE    = "cpsplus_xf_lut.hex"  // Q15 equal-power weight table
+    RESTORE_FRAMES = 8      // restore-volume ramp length (frame ticks)
 )(
     input             rst,
     input             clk,
@@ -156,7 +170,7 @@ module cps_slot_player #(parameter
 
 localparam FIFO_DEPTH = 1 << FIFO_AW;
 reg [15:0] window_r;   // crossfade length in ADX frames
-localparam XF_AW      = $clog2(XFADE_N);
+localparam XF_AW      = 16;   // index width of the crossfade window (trk_window)
 
 // ------------------------------------------------------ track registers ----
 reg [31:0] base_r, len_r, lstart_r, lend_r;
@@ -175,7 +189,7 @@ reg [31:0] wrap_thr_r;              // loop_end + N - 1 (dpos value -> wrap)
 
 wire       adx_sel = (codec_r == 1'b0);
 wire       loops   = (lend_r != 32'd0);
-// crossfade feed behaviour: retain and decode XFADE_N extra samples (the
+// crossfade feed behaviour: retain and decode N extra samples (the
 // tail) past loop_end, and move the wrap/snapshot point to loop_start+N.
 wire       xf_feed = xfen_r && loops;
 // Crossfade tail in ADX bytes: 32 samples per 36-byte stereo frame pair,

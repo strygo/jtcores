@@ -1,3 +1,20 @@
+/*  This file is part of JTCORES.
+    JTCORES program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    JTCORES program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with JTCORES.  If not, see <http://www.gnu.org/licenses/>.
+
+    Author: Steve Gordon
+    Date: 15-12-2026 */
+
 // CPS-1 and CPS-1.5 soundtrack slots: the shared CPS+ 2.0 slot unit on six
 // HPS disks (port 0 stays JTFRAME's) and the shared slot player. The
 // resident player keeps the board whenever no 2.0 launcher armed the unit:

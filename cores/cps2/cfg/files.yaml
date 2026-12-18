@@ -46,6 +46,4 @@ cpsplus:
       - cps_audio_decode.sv
       - cpsplus_trigger.v
       - cpsplus_ddr.v
-      - cpsplus_player.v
-      - cpsplus_adx.v
       - cpsplus_dbg_overlay.v

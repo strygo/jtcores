@@ -1,3 +1,20 @@
+/*  This file is part of JTCORES.
+    JTCORES program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    JTCORES program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with JTCORES.  If not, see <http://www.gnu.org/licenses/>.
+
+    Author: Steve Gordon
+    Date: 17-12-2026 */
+
 // CPS+ 2.0 soundtrack engine, shared by the CPS-1, CPS-1.5 and CPS-2 cores.
 //
 //   IOCTL 6 ─▶ cps_launch20 ──▶ cps_pack_disk ◀─▶ HPS disks 1..SLOTS

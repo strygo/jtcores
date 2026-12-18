@@ -1,3 +1,20 @@
+/*  This file is part of JTCORES.
+    JTCORES program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    JTCORES program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with JTCORES.  If not, see <http://www.gnu.org/licenses/>.
+
+    Author: Steve Gordon
+    Date: 13-12-2026 */
+
 // CPS+ 2.0 soundtrack slots, shared by every family: the engine on the HPS
 // disks, the mailbox taps, the page cache and the OSD page. 96 MHz.
 // Every core serves six slots: CPS-2 and CPS-1.5 through the QSound
@@ -103,8 +120,9 @@ module cps_slot_unit #(
         .start(start), .stop(stop), .held(held), .level(level), .finished(finished),
         .status_who(status_who), .status_rule(status_rule));
 
-    // Crossfade tail bytes of the 7,200-sample window: half for a mono row.
-    wire [15:0] tail_bytes=row[125] ? 16'd4050 : 16'd8100;
+    // Crossfade tail bytes of the 7,200-sample stereo window. Admission
+    // (P9) refuses a crossfade on a mono row, so there is no mono tail.
+    wire [15:0] tail_bytes=16'd8100;
     cps_slot_cache #(.BANK_BITS(3)) cache(.clk(clk), .reset(game_reset || !dynamic_mode),
         .flush(flush), .prepare(prepare), .commit(commit), .target(target),
         .xfade_bytes(tail_bytes), .row({row[127:32],4'd0,row[27:0]}), .primed(primed),
