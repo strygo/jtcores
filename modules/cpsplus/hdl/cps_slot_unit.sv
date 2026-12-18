@@ -42,7 +42,10 @@ module cps_slot_unit #(
     wire [SLOTS:0] osd;
     wire [31:0] lba;
     wire [5:0] blocks;
-    assign {catalog,cat_wr,cat_addr,cat_data,mounted,size,ack,sd_wr,sd_addr,sd_data,osd}=rx;
+    // The host bus, registered once at the unit's edge.
+    reg [RXW-1:0] rx_q=0;
+    always @(posedge clk) rx_q<=rx;
+    assign {catalog,cat_wr,cat_addr,cat_data,mounted,size,ack,sd_wr,sd_addr,sd_data,osd}=rx_q;
     // Power-up pulse: the first cycles after configuration.
     reg [1:0] age=0;
     wire powerup=!age[1];

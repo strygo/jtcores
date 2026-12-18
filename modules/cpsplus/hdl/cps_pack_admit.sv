@@ -40,19 +40,27 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
         end
     endfunction
     // x is a multiple of 9: 64 is 1 modulo 9, so fold four 6-bit digits.
+    // The sum folds twice more the same way (64 = 1 mod 9) to at most 63.
     function automatic nine(input [23:0] x);
         reg [7:0] s;
+        reg [6:0] t;
+        reg [5:0] u;
         begin
             s={2'b0,x[5:0]}+{2'b0,x[11:6]}+{2'b0,x[17:12]}+{2'b0,x[23:18]};
-            nine=(s%9)==0;
+            t={5'd0,s[7:6]}+{1'b0,s[5:0]};
+            u=t[6] ? t[5:0]+6'd1 : t[5:0];
+            nine=u==0 || u==9 || u==18 || u==27 || u==36 || u==45 || u==54 || u==63;
         end
     endfunction
     localparam CPS1=1;
-    localparam IDLE=0, HEADER=1, COMPACT=2, INDEX=3, FINISH=4;
+    localparam IDLE=0, HEADER=1, COMPACT=2, INDEX=3, FINISH=4, FINISH2=5;
     reg [2:0] state;
     reg [2:0] job;
     reg [15:0] job_id;
     reg job_companion;
+    reg [27:0] job_size;
+    reg job_large;
+    reg [5:0] rule_q;
     reg [3:0] page_no;
     // ------------------------------------------------------- header fields
     reg [31:0] magic, s1_sum, m1_sum, loc_magic, cpmd_tag, m1_crc, s1_crc, n32, lsize;
@@ -184,18 +192,18 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
                        o_alo==0 && o_abyte==0 && o_hs==0 && law==0;
     end
     // Header rules up to the locator geometry. Later ones need the index.
-    wire p1=disk_large || disk_size<4096 || magic!=32'h41325043 || hsize!=16'h1000 ||
+    wire p1=job_large || job_size<4096 || magic!=32'h41325043 || hsize!=16'h1000 ||
             (version!=1 && version!=2);
     wire p5=nverbs_hi!=0 || nverbs_lo>32 || cstart>limit || dverb!=0 || !p5_entry;
     wire p9w=xfade!=0 && xfade!=7200;
     wire s1=loc_magic!=32'h33535043 || ~s1_sum!=s1_crc;
     wire s2a=first!=(data_offset+64'd16383)>>14 || first==0 || last_page<=first ||
-             {1'b0,last_page}>{1'b0,first}+9'd8 || n32==0 || n32>4608 || n32>trows || disk_large ||
-             lsize[31:28]!=0 || {4'd0,disk_size}!=lsize || file_size!={32'd0,lsize} ||
+             {1'b0,last_page}>{1'b0,first}+9'd8 || n32==0 || n32>4608 || n32>trows || job_large ||
+             lsize[31:28]!=0 || {4'd0,job_size}!=lsize || file_size!={32'd0,lsize} ||
              {last_page,14'd0}>=lsize || !loc_tail || !s2_reserved || role>1 ||
              (cps1 && n32>256);
     wire s2b=used>{1'b0,pages,14'd0} || !s2_tail;
-    wire s4=slot_id[15:8]!=0 || key!=slot_id[7:0] || role[0]!=job_companion;
+    wire s4=job_id[15:8]!=0 || key!=job_id[7:0] || role[0]!=job_companion;
     wire m1=cpmd_tag!=32'h444d5043 || cpmd_ver!=3 || json_len==0 || json_len>1524 ||
             ~m1_sum!=m1_crc || !json_tail;
     wire m2a=dver!=1 || nt==0 || nt>16 || ns==0 || ns>48 || nr>32 || !dir_reserved || dflags[7:1]!=0;
@@ -208,7 +216,7 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
             ({8'd0,hold16}>=record && {8'd0,hold16}<record+24'h20));
     wire m6b=(has_set & ((17'd1<<nt)-1'b1))!=((17'd1<<nt)-1'b1);
     wire [2:0] run_key=tkey[run_target];
-    wire b5=run_key!=slot || tspace[run_target]!=space_id;
+    wire b5=run_key!=job || tspace[run_target]!=space_id;
     wire b2=latch!=mailbox32;
     // B4: the host layout, idle code, hold byte and suppression owner.
     wire b4=have_host && (o_hi[4:0]!=h_cmd_hi || o_lo[4:0]!=h_cmd_lo || o_ahi[4:0]!=h_arg_hi ||
@@ -262,6 +270,7 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
         end else case(state)
             IDLE: if(start) begin
                 job<=slot; job_id<=slot_id; job_companion<=companion;
+                job_size<=disk_size; job_large<=disk_large;
                 state<=HEADER; page_no<=0; want<=1; want_page<=0;
                 p5_entry<=1; loc_tail<=1; s2_reserved<=1; json_tail<=1; dir_reserved<=1; m2_zero<=1;
                 mt_hit<=0; m3_bad<=0; m4_bad<=0; has_set<=0; prev_name<=0; run_found<=0;
@@ -436,9 +445,11 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
                     end
                 end
             end
-            FINISH: if(!row_ready) begin
-                rule<=final_rule; done<=1; state<=IDLE;
-                if(final_rule==R_NONE) begin
+            // The rule is settled a clock before it is reported and applied.
+            FINISH: if(!row_ready) begin rule_q<=final_rule; state<=FINISH2; end
+            FINISH2: begin
+                rule<=rule_q; done<=1; state<=IDLE;
+                if(rule_q==R_NONE) begin
                     s_rows[job]<=n32[12:0];
                     s_replay[job]<=rep[1:0];
                     s_stop[job]<=stop16;

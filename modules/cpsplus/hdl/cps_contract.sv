@@ -81,8 +81,8 @@ module cps_contract #(parameter integer SLOTS=6)(
     // Kinds of the looked-up command in every slot (rows beyond the count leave).
     reg [15:0] look_cmd;
     assign a_row=look_cmd[12:0];
-    reg [2:0] lk[0:SLOTS];
-    reg is_song;
+    reg [2:0] lk[0:SLOTS], lk_q[0:SLOTS];
+    reg is_song, is_song_q;
     integer i;
     always @* begin
         lk[0]=K_LEAVE; is_song=0;
@@ -118,10 +118,18 @@ module cps_contract #(parameter integer SLOTS=6)(
     // Everything it reads settles clocks before the handshake write (the
     // command bytes are written at least one 68000 bus cycle earlier), so it
     // is registered and the write's own clock only adds the address match.
+    // Its inputs are registered in the clock the kind table reads the
+    // staged command, so both arrive together a clock later.
     reg gate_arm=0;
-    always @(posedge clk)
-        gate_arm<=effective!=0 && staged<h_control && staged<{3'd0,rows_of(effective)} && gk[1] &&
+    reg [2:0] eff_q=0;
+    reg [15:0] staged_q=0;
+    reg [12:0] rows_q=0;
+    wire [2:0] gk_q=eff_q==0 ? K_LEAVE : b_kinds[(eff_q-1)*3+:3];
+    always @(posedge clk) begin
+        eff_q<=effective; staged_q<=staged; rows_q<=rows_of(effective);
+        gate_arm<=eff_q!=0 && staged_q<h_control && staged_q<{3'd0,rows_q} && gk_q[1] &&
             `CPS_ON(R_X1);
+    end
     wire gate_table=g_commit && gate_arm;
     // A mailbox byte write lands a clock later (shadow, record), from
     // registers. The record keeps each offset once, in write order: the
@@ -132,14 +140,18 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [4:0] app_ord[0:30];
     reg [4:0] app_n;
     reg [30:0] r_match, r_before;
+    reg found;
     always @* begin
         for(i=0;i<31;i=i+1) r_match[i]=i<rec_n && rec_ord[i]==r_off;
-        r_before[0]=r_match[0];
-        for(i=1;i<31;i=i+1) r_before[i]=r_before[i-1] || r_match[i];
-        app_n=rec_n-{4'd0,r_before[30]};
+        // Entry i is at or after the removed one: each a single wide OR.
+        for(i=0;i<31;i=i+1) r_before[i]=|(r_match & ((31'd2<<i)-31'd1));
+        found=|r_match;
+        app_n=rec_n-{4'd0,found};
         for(i=0;i<31;i=i+1)
-            app_ord[i]=i<app_n ? (r_before[i] && i<30 ? rec_ord[(i+1)%31] : rec_ord[i]) :
-                       i==app_n ? r_off : 5'd0;
+            if(found ? i+1<rec_n : i<rec_n)
+                app_ord[i]=r_before[i] && i<30 ? rec_ord[(i+1)%31] : rec_ord[i];
+            else if(found ? i+1==rec_n : i==rec_n) app_ord[i]=r_off;
+            else app_ord[i]=5'd0;
     end
 
     // Game events wait in order; the rest are flags.
@@ -205,7 +217,7 @@ module cps_contract #(parameter integer SLOTS=6)(
         S_RESUMED2=37, S_RESUMED3=38, S_SETTLE=39, S_FAIL=40, S_QUERY=41, S_QUERY2=42,
         S_FRAME=43, S_FRAME2=44, S_FRAME3=45, S_FRAME4=46, S_FRAME5=47, S_LEVEL=48,
         S_LEVEL2=49, S_PUBLISH=50, S_DIV=51, S_LOOK=52, S_LOOK2=53, S_PAUSE=54,
-        S_SFADE3=55, S_SFADE4=56, S_SFADE5=57;
+        S_SFADE3=55, S_SFADE4=56, S_SFADE5=57, S_SFADE6=58, S_LEVEL3=59, S_LEVEL4=60;
     reg [6:0] st;
     reg [6:0] stk[0:7];
     reg [2:0] sp;
@@ -238,8 +250,10 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [2:0] stop_why;
     reg [7:0] verb, cf_verb;
     reg [5:0] cf_idx;
-    reg cf_ph;                  // the control map answers a clock after c_idx
+    reg cf_ph, cf_over;                  // the control map answers a clock after c_idx
     reg [5:0] inj_i;
+    reg [4:0] inj_po;
+    reg inj_pv=0;
     assign c_slot=ctrl_slot;
     assign c_idx=cf_idx[4:0];
     // Divider: dv_q = dv_num / dv_den, dv_rem the remainder.
@@ -257,6 +271,11 @@ module cps_contract #(parameter integer SLOTS=6)(
     // The fade length is timed over three clocks after the divide (S_SFADE3,
     // S_SFADE5, S_SFADE4): the law-2 multiplier's inputs and product are
     // registered (DSP input and output registers), then the frames and target.
+    reg [6:0] lv_mag;
+    reg [31:0] lv_done;
+    reg [39:0] lv_prod;
+    reg [15:0] sf_word;
+    always @(posedge clk) lv_prod<={33'd0,lv_mag}*{8'd0,lv_done};
     reg [39:0] mul_a;
     reg [31:0] mul_b;
     reg [63:0] law2;
@@ -476,19 +495,19 @@ module cps_contract #(parameter integer SLOTS=6)(
                 end
             end
             S_CMD_ROW: begin
-                rkind<=lk[cslot];
-                k2<=!`CPS_ON(R_X2) && lk[cslot]==K_RELEASE ? K_LEAVE : lk[cslot];
+                rkind<=lk_q[cslot];
+                k2<=!`CPS_ON(R_X2) && lk_q[cslot]==K_RELEASE ? K_LEAVE : lk_q[cslot];
                 if(cslot==0) begin
-                    if(is_song) set_cue(0);
+                    if(is_song_q) set_cue(0);
                     `RET
-                end else if(lk[cslot][2]) begin
-                    st_slot<=cslot; st_cmd<=c; st_kind<=lk[cslot];
+                end else if(lk_q[cslot][2]) begin
+                    st_slot<=cslot; st_cmd<=c; st_kind<=lk_q[cslot];
                     `CALL(S_START, S_CMD_PLAYED)
-                end else if((lk[cslot]==K_RELEASE && `CPS_ON(R_X2)) || lk[cslot]==K_STOP) begin
-                    stop_why<=lk[cslot]==K_RELEASE ? W_RELEASE : W_STOP;
+                end else if((lk_q[cslot]==K_RELEASE && `CPS_ON(R_X2)) || lk_q[cslot]==K_STOP) begin
+                    stop_why<=lk_q[cslot]==K_RELEASE ? W_RELEASE : W_STOP;
                     `CALL(S_STOP, S_CMD_STOPPED)
                 end else begin
-                    fwd<=!(lk[cslot][1] && `CPS_ON(R_X1));
+                    fwd<=!(lk_q[cslot][1] && `CPS_ON(R_X1));
                     `RET
                 end
             end
@@ -503,9 +522,11 @@ module cps_contract #(parameter integer SLOTS=6)(
                 `RET
             end
             // Control map of one slot: the verb of c, 0 by default.
-            S_CFIND: if(!cf_ph) cf_ph<=1; else begin
+            S_CFIND: if(!cf_ph) begin
+                cf_ph<=1; cf_over<=cf_idx>={1'b0,verbs_of(ctrl_slot)} || cf_idx>=32;
+            end else begin
                 cf_ph<=0;
-                if(cf_idx>={1'b0,verbs_of(ctrl_slot)} || cf_idx>=32) begin
+                if(cf_over) begin
                     cf_verb<=0; cf_idx<=0; `RET
                 end else if(c_entry[23:8]==c) begin
                     cf_verb<=c_entry[7:0]; cf_idx<=0; `RET
@@ -529,8 +550,9 @@ module cps_contract #(parameter integer SLOTS=6)(
                     if(restore_frames==0) st<=S_FINISH; else `RET
                 end else `RET
             end
-            S_SFADE: begin
-                dv_num<={8'd0,h_c1}; dv_den<={16'd0,word_raw==0 ? 16'd1 : word_raw};
+            S_SFADE: begin sf_word<=word_raw; st<=S_SFADE6; end
+            S_SFADE6: begin
+                dv_num<={8'd0,h_c1}; dv_den<={16'd0,sf_word==0 ? 16'd1 : sf_word};
                 `CALL(S_DIV, S_SFADE3)
             end
             S_SFADE3: st<=S_SFADE5;                    // multiplier inputs
@@ -586,14 +608,14 @@ module cps_contract #(parameter integer SLOTS=6)(
                 end
             end
             S_SWITCH2: begin
-                sw_kind<=lk[sw_new];
+                sw_kind<=lk_q[sw_new];
                 stop_why<=W_SWITCH;
-                if(lk[sw_new][2] && !lk[sw_new][0]) begin
-                    if(!cue_blocked && lk[sw_new][1]) begin
+                if(lk_q[sw_new][2] && !lk_q[sw_new][0]) begin
+                    if(!cue_blocked && lk_q[sw_new][1]) begin
                         if(stop_of(sw_new)==0 || !`CPS_ON(R_X14)) st<=S_STOP;
                         else `CALL(S_STOP, S_SWITCH_INJ)
                     end else if(`CPS_ON(R_X11)) begin
-                        st_slot<=sw_new; st_cmd<=cue_cmd; st_kind<=lk[sw_new];
+                        st_slot<=sw_new; st_cmd<=cue_cmd; st_kind<=lk_q[sw_new];
                         `CALL(S_START, S_SWITCH_BLK)
                     end else st<=S_SWITCH_BLK;
                 end else `CALL(S_STOP, S_SWITCH3)
@@ -615,7 +637,7 @@ module cps_contract #(parameter integer SLOTS=6)(
                 else if(`CPS_ON(R_X9) && (paused || held)) `RET
                 else if(`CPS_ON(R_X8) && !idle) `RET
                 else begin
-                    pending<=PEND_NONE; inj_i<=0;
+                    pending<=PEND_NONE; inj_i<=0; inj_pv<=0;
                     if(pending==PEND_REPLAY) begin
                         if(byte_latch) begin
                             show(cue_cmd[7:0]);
@@ -634,17 +656,14 @@ module cps_contract #(parameter integer SLOTS=6)(
             end
             S_INJ_REC: begin
                 // X7: the game's own writes, in order; otherwise the whole record.
-                if(`CPS_ON(R_X7)) begin
-                    if(inj_i<{1'b0,cue_n}) begin
-                        inject(cue_ord[inj_i[4:0]], cue_val[cue_ord[inj_i[4:0]]]);
-                        inj_i<=inj_i+1'b1;
-                    end else st<=S_INJ_HS;
-                end else begin
-                    if(inj_i<32) begin
-                        if(inj_i[4:0]!=h_hs) inject(inj_i[4:0], shadow[inj_i[4:0]]);
-                        inj_i<=inj_i+1'b1;
-                    end else st<=S_INJ_HS;
-                end
+                // One offset is picked a clock before it is injected.
+                if(inj_pv) inject(inj_po, `CPS_ON(R_X7) ? cue_val[inj_po] : shadow[inj_po]);
+                inj_pv<=0;
+                if(`CPS_ON(R_X7) ? inj_i<{1'b0,cue_n} : inj_i<32) begin
+                    inj_po<=`CPS_ON(R_X7) ? cue_ord[inj_i[4:0]] : inj_i[4:0];
+                    inj_pv<=`CPS_ON(R_X7) || inj_i[4:0]!=h_hs;
+                    inj_i<=inj_i+1'b1;
+                end else if(!inj_pv) st<=S_INJ_HS;
             end
             S_INJ_HS: begin
                 inject(h_hs, h_pending);
@@ -667,7 +686,7 @@ module cps_contract #(parameter integer SLOTS=6)(
             end
             S_TRY_START: begin look_cmd<=cue_cmd; `CALL(S_LOOK, S_TRY_START2) end
             S_TRY_START2: begin
-                st_slot<=pend_new; st_cmd<=cue_cmd; st_kind<=lk[pend_new];
+                st_slot<=pend_new; st_cmd<=cue_cmd; st_kind<=lk_q[pend_new];
                 `CALL(S_START, S_TRY_END)
             end
             S_TRY_END: begin cue_blocked<=1; `RET end
@@ -709,7 +728,7 @@ module cps_contract #(parameter integer SLOTS=6)(
                     cslot<=effective; look_cmd<=q_cue; `CALL(S_LOOK, S_QUERY2)
                 end
             end
-            S_QUERY2: begin q_result<=lk[cslot][2] ? 2'd3 : 2'd2; st<=S_IDLE; end
+            S_QUERY2: begin q_result<=lk_q[cslot][2] ? 2'd3 : 2'd2; st<=S_IDLE; end
             // -------------------------------------------------- frames
             S_FRAME: begin
                 if(sreq_valid) begin
@@ -738,8 +757,11 @@ module cps_contract #(parameter integer SLOTS=6)(
                     else `CALL(S_LEVEL, S_FRAME3)
                 end else st<=S_FRAME3;
             end
-            S_LEVEL: begin
-                dv_num<={33'd0,mag}*{8'd0,done_frames}; dv_den<=f_total;
+            // The level's product is registered (S_LEVEL3) before the divide.
+            S_LEVEL: begin lv_mag<=mag; lv_done<=done_frames; st<=S_LEVEL3; end
+            S_LEVEL3: st<=S_LEVEL4;
+            S_LEVEL4: begin
+                dv_num<=lv_prod; dv_den<=f_total;
                 `CALL(S_DIV, S_LEVEL2)
             end
             S_LEVEL2: begin
@@ -769,7 +791,11 @@ module cps_contract #(parameter integer SLOTS=6)(
             end
             // ------------------------------------------- subroutines
             S_LOOK: st<=S_LOOK2;
-            S_LOOK2: `RET
+            S_LOOK2: begin
+                for(int q=0;q<=SLOTS;q=q+1) lk_q[q]<=lk[q];
+                is_song_q<=is_song;
+                `RET
+            end
             S_DIV: begin
                 if(dv_i==0) begin
                     dv_i<=40; dv_rem<=0; dv_q<=0;

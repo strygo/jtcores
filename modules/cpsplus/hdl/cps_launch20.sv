@@ -7,10 +7,10 @@ module cps_launch20(
     input wire rom_wr, input wire [26:0] rom_addr, input wire [7:0] rom_data,
     input wire catalog, cat_wr, input wire [26:0] cat_addr, input wire [7:0] cat_data,
     output reg armed, output reg [5:0] reject,
-    output wire [1:0] family, output wire [2:0] count, output wire auto_launch,
-    output wire [95:0] ids, output wire [5:0] companions,
-    output wire [15:0] space_id, output wire [23:0] mailbox_base,
-    output wire [127:0] set_name
+    output reg [1:0] family, output reg [2:0] count, output reg auto_launch,
+    output reg [95:0] ids, output reg [5:0] companions,
+    output reg [15:0] space_id, output reg [23:0] mailbox_base,
+    output reg [127:0] set_name
 );
 `include "cps_rules.svh"
     function automatic [31:0] crc(input [31:0] prev, input [7:0] b);
@@ -77,17 +77,19 @@ module cps_launch20(
         `CPS_ON(R_L9) && !l9 ? R_L9 :
         `CPS_ON(R_L10) && l(56)!=0 ? R_L10 :
         `CPS_ON(R_L11) && (image_bad || {4'd0,image_n}!=l(32) || ~image_crc!=l(36)) ? R_L11 : R_NONE;
-    assign family=fam[1:0];
-    assign count=n[2:0];
-    assign auto_launch=flags[0];
-    assign ids=d[64+:96];
-    genvar k;
-    generate for(k=0;k<6;k=k+1) begin: slot
-        assign companions[k]=d[(20+k)*8];
-    end endgenerate
-    assign space_id=space;
-    assign mailbox_base=base!=0 ? base[23:0] : lo[23:0];
-    assign set_name=d[320+:128];
+    // The descriptor's fields, registered: they settle a clock after its
+    // last byte, before armed rises, and stay fixed while it is armed.
+    integer k;
+    always @(posedge clk) begin
+        family<=fam[1:0];
+        count<=n[2:0];
+        auto_launch<=flags[0];
+        ids<=d[64+:96];
+        for(k=0;k<6;k=k+1) companions[k]<=d[(20+k)*8];
+        space_id<=space;
+        mailbox_base<=base!=0 ? base[23:0] : lo[23:0];
+        set_name<=d[320+:128];
+    end
     always @(posedge clk) begin
         sending<=catalog;
         if(reset) begin
