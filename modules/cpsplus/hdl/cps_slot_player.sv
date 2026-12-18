@@ -144,8 +144,9 @@ module cps_slot_player #(parameter
                                       // the track (verbs 3/6); 0 = keep playing
                                       // muted (verb 4)
     input             restore_trig,   // pulse: ramp to unity (verb 5)
-    // CPS+ 2.0: the controller's level (0..32, 32 = unity) replaces the
-    // fade engine's level. The resident path keeps ext_level_en low.
+    // CPS+ 2.0: the controller's level (0..32, 32 = unity), glided per
+    // output sample (cps_level_glide), replaces the fade engine's level.
+    // The resident path keeps ext_level_en low.
     input             ext_level_en,
     input      [ 5:0] ext_level,
 
@@ -745,9 +746,15 @@ always @(posedge clk) begin
     end
 end
 
+// CPS+ 2.0: the controller's frame level glides per output sample (F2).
+wire        produce;
+wire [15:0] glide_q15;
+cps_level_glide u_glide(.clk(clk), .start(start), .step(produce), .level(ext_level),
+    .next(glide_q15));
+
 // combined multiplier: unity in = unity out (16384 * 32768 >> 15 = 16384)
 reg  [14:0] total_q14;
-wire [15:0] lvl_q15   = ext_level_en ? {ext_level[5:0],10'd0} : fade_lvl[23:8];
+wire [15:0] lvl_q15   = ext_level_en ? glide_q15 : fade_lvl[23:8];
 wire [30:0] tot_full  = vol_q14 * lvl_q15;
 always @(posedge clk) begin
     total_q14 <= tot_full[29:15];
@@ -880,6 +887,9 @@ always @(posedge clk) begin
 end
 wire signed [31:0] mul_l = fl_q * $signed({1'b0, total_q14});
 wire signed [31:0] mul_r = fr_q * $signed({1'b0, total_q14});
+// The clock on which an output sample is produced (the branch below).
+assign produce = !(rst || init_go || stop || auto_stop || halt_p || track_done) && cen_sample &&
+                 playing_r && !osd_pause && !fempty && !head_fresh;
 
 always @(posedge clk) begin
     if (rst || init_go || stop || auto_stop || halt_p || track_done) begin

@@ -33,6 +33,7 @@
 // acts as a switch to Original (X17).
 module cps_contract #(parameter integer SLOTS=6)(
     input wire clk, reset,
+    input wire machine,                // with reset: a machine reset (X18), not a relaunch
     input wire ready,                  // launcher checked and every slot admitted
     // Launcher.
     input wire [1:0] family, input wire auto_launch, input wire [2:0] count,
@@ -221,6 +222,11 @@ module cps_contract #(parameter integer SLOTS=6)(
     wire idle=byte_latch ? latch==h_idle && !present_on : shadow[h_hs]==h_ready && rec_n==0;
     // Device.
     reg sreq_valid, sreq_host, failed_select, lost, pub_valid;
+    // X18: a machine reset keeps the key a host menu shows as selected (the
+    // host selection not yet applied, otherwise the selection) and selects
+    // it again at the first frame. Failed slots and media lost clear.
+    reg reset_l=1, keep_valid=0;
+    reg [15:0] keep_key;
     reg [15:0] sreq_key;
 
     // ------------------------------------------------------- sequencer
@@ -354,14 +360,21 @@ module cps_contract #(parameter integer SLOTS=6)(
 
     always @(posedge clk) begin
         start<=0; stop<=0; inj_we<=0;
+        reset_l<=reset;
+        if(reset && !reset_l) begin
+            keep_valid<=machine;
+            keep_key<=sreq_valid && sreq_host ? sreq_key : {11'd0,selected};
+        end
         if(reset) begin
             started<=0; st<=S_IDLE; sp<=0; gq_wr<=0; gq_rd<=0; gq_n<=0; r_box<=0; r_hs<=0;
             f_sound<=0; f_frame<=0; f_pause<=0; f_query<=0; f_fail<=0; pause_seen<=0;
             paused<=0; resume_due<=0; held<=0; cue_valid<=0; cue_live<=0; cue_blocked<=0;
-            playing<=0; fading<=0; level<=UNITY; pending<=PEND_NONE; failed<=0;
+            playing<=0; fading<=0; level<=UNITY; pending<=PEND_NONE;
+            if(!machine || `CPS_ON(R_X18)) begin failed<=0; lost<=0; end
+            if(!machine) keep_valid<=0;    // a relaunch keeps nothing
             selected<=0; applied<=0; latch<=8'hff; present_on<=0; blocked_on<=0;
             rec_n<=0; rec_has<=0; cmt_n<=0; cmt_has<=0; cue_n<=0; dv_i<=0; cf_idx<=0; cf_ph<=0;
-            sreq_valid<=0; failed_select<=0; lost<=0; pub_valid<=0; seq<=0;
+            sreq_valid<=0; failed_select<=0; pub_valid<=0; seq<=0;
             q_cue<=0; q_result<=0; pub_caps<=0; pub_avail<=0; pub_active<=0; pub_pending<=16'hffff;
             pub_status<=0; look_cmd<=0; play_slot<=0; play_cmd<=0; st_slot<=0; st_cmd<=0;
             for(i=0;i<32;i=i+1) shadow[i]<=0;
@@ -429,6 +442,12 @@ module cps_contract #(parameter integer SLOTS=6)(
             S_INIT: begin
                 selected<=auto_launch && admitted[1] && `CPS_ON(R_D10) ? 5'd1 : 5'd0;
                 applied<=auto_launch && admitted[1] && `CPS_ON(R_D10) ? 5'd1 : 5'd0;
+                // After a machine reset the kept key is a host selection
+                // again, applied at the first frame (X18).
+                if(keep_valid && keep_key!=(auto_launch && admitted[1] && `CPS_ON(R_D10) ? 16'd1 : 16'd0)) begin
+                    sreq_valid<=1; sreq_key<=keep_key; sreq_host<=1;
+                end
+                keep_valid<=0;
                 if(have_host && !byte_latch) shadow[h_hs]<=h_ready;
                 latch<=have_host && byte_latch ? h_idle : 8'hff;
                 st<=S_PUBLISH;

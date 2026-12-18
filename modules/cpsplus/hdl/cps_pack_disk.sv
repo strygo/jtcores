@@ -244,8 +244,8 @@ module cps_pack_disk #(
                 if(pend && stuck) adm_why[pend_slot]<=R_READ;
             end
         end else begin
-            if(soft_reset && booted && !(stuck && pend)) begin
-                // A game reset brings back every admitted slot.
+            if(soft_reset && booted && !(stuck && pend) && `CPS_ON(R_X18)) begin
+                // A machine reset brings back every admitted slot (X18).
                 dead<=0; stuck<=0; report<=0;
                 for(s=1;s<=SLOTS;s=s+1) run_why[s]<=0;
                 if(state==STUCK) state<=IDLE;

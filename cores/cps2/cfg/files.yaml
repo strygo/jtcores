@@ -32,6 +32,7 @@ cpsplus:
       - cps_slot_top.sv
       - cps_slot_cache.sv
       - cps_slot_player.sv
+      - cps_level_glide.sv
       - cps_slot_position.sv
       - cps_slot_unit.sv
       - cps_osd_status.sv

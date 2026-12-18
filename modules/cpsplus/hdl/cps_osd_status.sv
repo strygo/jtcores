@@ -20,7 +20,7 @@
 // string reserves WIDTH characters ({{ status 24 }}); hps_io asks for
 // character idx while the menu reads the string.
 //   who 7, rule n   "Launcher: L4"
-//   who 7, rule 0   "Launcher: other board"   (a family this core does not serve)
+//   who 7, rule 0   "Launcher: B6"            (a family this core does not serve)
 //   who s, rule n   "Pack 3: B1"
 //   who s, rule 63  "Pack 3: read error"      (a read failed or never answered)
 //   who 0           blank
@@ -60,10 +60,8 @@ module cps_osd_status #(parameter integer WIDTH=24)(
         for(i=0;i<WIDTH;i=i+1) text[i]<=" ";
         if(who==7) begin
             {text[0],text[1],text[2],text[3],text[4],text[5],text[6],text[7],text[8]}<="Launcher:";
-            if(rule==0)
-                {text[10],text[11],text[12],text[13],text[14],text[15],text[16],text[17],text[18],
-                 text[19],text[20]}<="other board";
-            else {text[10],text[11],text[12]}<=name(rule);
+            // B6 has no 6-bit code: the RTL reports it as rule 0.
+            {text[10],text[11],text[12]}<=rule==0 ? "B6 " : name(rule);
         end else if(who!=0) begin
             {text[0],text[1],text[2],text[3],text[4],text[5],text[6]}<={"Pack ",8'd48+{5'd0,who},":"};
             if(rule==63)

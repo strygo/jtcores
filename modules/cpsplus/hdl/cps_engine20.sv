@@ -203,7 +203,7 @@ module cps_engine20 #(
     wire [15:0] play_cmd;
     reg ended;
     assign present=admitted & ~slot_failed;
-    cps_contract #(.SLOTS(SLOTS)) u_contract(.clk(clk), .reset(game_reset || !live),
+    cps_contract #(.SLOTS(SLOTS)) u_contract(.clk(clk), .reset(game_reset || !live), .machine(game_reset && live),
         .ready(live), .family(family), .auto_launch(auto_launch), .count(count),
         .companions(companions), .mailbox_base(mailbox_base), .admitted(admitted),
         .have_host(have_host), .h_cmd_hi(h_cmd_hi), .h_cmd_lo(h_cmd_lo), .h_arg_hi(h_arg_hi),

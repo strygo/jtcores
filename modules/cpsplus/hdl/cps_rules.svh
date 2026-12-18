@@ -29,8 +29,11 @@ localparam [5:0] R_NONE=0,
     R_X10=43, R_X11=44, R_X12=45, R_X13=46, R_X14=47, R_X15=48, R_X16=49, R_X17=50,
     R_F1=51, R_V1=52, R_D1=53, R_D2=54, R_D3=55, R_D4=56, R_D5=57, R_D6=58, R_D7=59, R_D8=60,
     R_D9=61, R_D10=62;
+// Rules the RTL never reports as a rejection; codes past the 6-bit range
+// only switch the rule off in simulation.
+localparam [6:0] R_B6=64, R_X18=65, R_F2=66, R_D11=67;
 `ifdef SIMULATION
-reg [63:0] rules_off;
+reg [127:0] rules_off;
 initial if(!$value$plusargs("rules_off=%h", rules_off)) rules_off=0;
 `define CPS_ON(c) (!rules_off[c])
 `else
