@@ -204,7 +204,8 @@ module cps_contract #(parameter integer SLOTS=6)(
         S_INJ_STOP=32, S_TRY_START=33, S_TRY_START2=34, S_TRY_END=35, S_RESUMED=36,
         S_RESUMED2=37, S_RESUMED3=38, S_SETTLE=39, S_FAIL=40, S_QUERY=41, S_QUERY2=42,
         S_FRAME=43, S_FRAME2=44, S_FRAME3=45, S_FRAME4=46, S_FRAME5=47, S_LEVEL=48,
-        S_LEVEL2=49, S_PUBLISH=50, S_DIV=51, S_LOOK=52, S_LOOK2=53, S_PAUSE=54;
+        S_LEVEL2=49, S_PUBLISH=50, S_DIV=51, S_LOOK=52, S_LOOK2=53, S_PAUSE=54,
+        S_SFADE3=55, S_SFADE4=56, S_SFADE5=57;
     reg [6:0] st;
     reg [6:0] stk[0:7];
     reg [2:0] sp;
@@ -253,7 +254,19 @@ module cps_contract #(parameter integer SLOTS=6)(
     wire [15:0] word_raw=h_arg_lo!=0 ? {cmt_has[h_arg_hi] ? cmt_val[h_arg_hi] : 8'd0,
                                         cmt_has[h_arg_lo] ? cmt_val[h_arg_lo] : 8'd0} : 16'd0;
     wire [32:0] dv_try={dv_rem[31:0],dv_num[dv_i-1'b1]};
-    wire [63:0] law2=(dv_q==0 ? 64'd1 : {24'd0,dv_q})*{32'd0,h_c2};
+    // The fade length is timed over three clocks after the divide (S_SFADE3,
+    // S_SFADE5, S_SFADE4): the law-2 multiplier's inputs and product are
+    // registered (DSP input and output registers), then the frames and target.
+    reg [39:0] mul_a;
+    reg [31:0] mul_b;
+    reg [63:0] law2;
+    always @(posedge clk) begin
+        mul_a<=dv_q==0 ? 40'd1 : dv_q;
+        mul_b<=h_c2;
+        law2<={24'd0,mul_a}*{32'd0,mul_b};
+    end
+    reg [31:0] fr_q;
+    reg [5:0] tg_q;
     wire [63:0] law3={24'd0,dv_q}+{32'd0,h_c2};
     reg [31:0] fr;
     reg [5:0] tg;
@@ -518,12 +531,15 @@ module cps_contract #(parameter integer SLOTS=6)(
             end
             S_SFADE: begin
                 dv_num<={8'd0,h_c1}; dv_den<={16'd0,word_raw==0 ? 16'd1 : word_raw};
-                `CALL(S_DIV, S_SFADE2)
+                `CALL(S_DIV, S_SFADE3)
             end
+            S_SFADE3: st<=S_SFADE5;                    // multiplier inputs
+            S_SFADE5: st<=S_SFADE4;                    // product
+            S_SFADE4: begin fr_q<=fr; tg_q<=tg; st<=S_SFADE2; end
             S_SFADE2: begin
-                f_target<=tg; f_left<=fr; f_total<=fr; f_start<=level; fading<=1;
-                `EV(("EV fade %0d %0d %0d", f_verb, tg, fr));
-                if(fr==0) st<=S_FINISH; else `RET
+                f_target<=tg_q; f_left<=fr_q; f_total<=fr_q; f_start<=level; fading<=1;
+                `EV(("EV fade %0d %0d %0d", f_verb, tg_q, fr_q));
+                if(fr_q==0) st<=S_FINISH; else `RET
             end
             S_FINISH: begin
                 fading<=0; level<=f_target;

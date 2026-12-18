@@ -41,6 +41,13 @@ catch {
         -file [file rootname $out]_top100.rpt
 }
 
+# Every failing setup endpoint, its worst path only, so one run shows all
+# the logic that misses timing rather than the top hundred paths of one.
+catch {
+    report_timing -setup -npaths 20000 -nworst 1 -less_than_slack 0 -detail summary \
+        -multi_corner -file [file rootname $out]_endpoints.rpt
+}
+
 # Report only. Keep the project constraints and clocks intact.
 set report48 [file rootname $out]_48mhz.rpt
 foreach_in_collection clk [get_clocks *] {
