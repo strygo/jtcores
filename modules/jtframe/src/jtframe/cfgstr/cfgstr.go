@@ -102,7 +102,7 @@ func (cfg Config)make_cfgstr(def map[string]string) (cfgstr string, e error) {
         tpath = cfg.Template
     }
     t, e := template.New(filepath.Base(tpath)).Funcs(template.FuncMap{
-        "status": status_text,
+        "text": core_text,
     }).ParseFiles(tpath); if e!=nil { return "",e }
     var buffer bytes.Buffer
     if e = t.Execute(&buffer, def); e!= nil { return "",e }
@@ -120,12 +120,13 @@ func (cfg Config)make_cfgstr(def map[string]string) (cfgstr string, e error) {
     return cfgstr,nil
 }
 
-// status_text reserves n characters of text that the core supplies while
-// the menu is read: bytes 0x80+k, which hps_io replaces with the core's
-// character k (conf_dyn_idx, conf_dyn_chr).
-func status_text(n int) (string, error) {
+// core_text reserves n characters of text that the core supplies while
+// the menu is read: bytes 0x80+k, which hps_io replaces with character k
+// of the core's text field. Fields are numbered by their order in the
+// string (conf_dyn_field), so two fields must not touch.
+func core_text(n int) (string, error) {
     if n < 1 || n > 128 {
-        return "", fmt.Errorf("cfgstr: status width %d out of range", n)
+        return "", fmt.Errorf("cfgstr: text width %d out of range", n)
     }
     b := make([]byte, n)
     for k := range b {

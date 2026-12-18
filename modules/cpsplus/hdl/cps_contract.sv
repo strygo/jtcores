@@ -34,6 +34,10 @@
 module cps_contract #(parameter integer SLOTS=6)(
     input wire clk, reset,
     input wire machine,                // with reset: a machine reset (X18), not a relaunch
+    // MiSTer: the key the player chose for this game last time, selected at
+    // the first frame when that slot is admitted. A companion launcher keeps
+    // its automatic slot-1 start; a machine reset keeps its own selection.
+    input wire [2:0] boot_key,
     input wire ready,                  // launcher checked and every slot admitted
     // Launcher.
     input wire [1:0] family, input wire auto_launch, input wire [2:0] count,
@@ -446,6 +450,8 @@ module cps_contract #(parameter integer SLOTS=6)(
                 // again, applied at the first frame (X18).
                 if(keep_valid && keep_key!=(auto_launch && admitted[1] && `CPS_ON(R_D10) ? 16'd1 : 16'd0)) begin
                     sreq_valid<=1; sreq_key<=keep_key; sreq_host<=1;
+                end else if(!keep_valid && !auto_launch && boot_key!=0 && boot_key<=SLOTS && admitted[boot_key]) begin
+                    sreq_valid<=1; sreq_key<={13'd0,boot_key}; sreq_host<=1;
                 end
                 keep_valid<=0;
                 if(have_host && !byte_latch) shadow[h_hs]<=h_ready;

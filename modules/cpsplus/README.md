@@ -98,3 +98,26 @@ is the last word the loader writes, and the trigger's reset default is
 disabled.  Known limitation: the loader validates magic and header bounds
 but not the pack CRCs; a corrupted-but-well-formed pack plays corrupted
 audio rather than failing open.
+
+## CPS+ 2.0 Soundtrack page (MiSTer)
+
+The page has one row per key: *Original*, then each admitted slot's pack
+title (header 0x18, up to 26 characters; a longer title is cut after its
+last whole word, and an empty one reads *Soundtrack N*). The active key
+is marked ` *`. `cps_osd_page` (in _jtframe_mister_) takes the titles
+from each slot's LBA 0 read and serves the rows through the config
+string's core text. A status row names the first reason a launcher or
+slot is out.
+
+The chosen key is written back to status bits 71-73, so *Save settings*
+keeps it per game, and the controller selects it again at the first
+frame after boot if that slot is admitted; otherwise the game starts on
+Original. Limits:
+
+* A companion launcher keeps its automatic slot-1 start.
+* A selection a game makes in its own menu (Audio 1.x, D8) is not saved.
+* After a machine reset the controller keeps its own selection (X18),
+  which can be a game's selection.
+* A saved key whose slot is no longer admitted (a missing pack, or a
+  launcher with fewer slots) starts on Original.
+

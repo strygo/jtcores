@@ -121,9 +121,13 @@ module hps_io #(parameter CONF_STR="", CONF_STR_BRAM=1, PS2DIV=0, WIDE=0, VDNUM=
 	input             info_req,
 	input       [7:0] info,
 
-	// Text the core supplies while the menu reads the config string:
-	// a string byte 0x80+k reads as the core's character k.
+	// Text the core supplies while the menu reads the config string: a
+	// string byte 0x80+k reads as character k of the core's text field
+	// conf_dyn_field, which counts the runs of such bytes from the start
+	// of the string. Both settle a clock after each byte is read; Main
+	// reads bytes several clocks apart.
 	output      [6:0] conf_dyn_idx,
+	output      [3:0] conf_dyn_field,
 	input       [7:0] conf_dyn_chr,
 
 	// SD config
@@ -248,6 +252,9 @@ video_calc video_calc
 
 wire [7:0] conf_byte;
 assign conf_dyn_idx = conf_byte[6:0];
+reg  [3:0] dyn_runs = 0;
+reg        dyn_prev = 0;
+assign conf_dyn_field = dyn_prev ? dyn_runs - 1'd1 : dyn_runs;
 generate
 	if(CONF_STR_BRAM) begin
 		confstr_rom #(CONF_STR, STRLEN) confstr_rom(.*, .conf_addr(byte_cnt - 1'd1));
@@ -328,6 +335,8 @@ always@(posedge clk_sys) begin : uio_block
 		if(cmd == 'h24) TIMESTAMP[32] <= ~TIMESTAMP[32];
 		cmd <= 0;
 		byte_cnt <= 0;
+		dyn_runs <= 0;
+		dyn_prev <= 0;
 		sd_ack <= 0;
 		io_dout <= 0;
 		ps2skip <= 0;
@@ -412,7 +421,11 @@ always@(posedge clk_sys) begin : uio_block
 						end
 
 				// reading config string, returning a byte from string
-				'h14: if(byte_cnt <= STRLEN) io_dout[7:0] <= conf_byte[7] ? conf_dyn_chr : conf_byte;
+				'h14: if(byte_cnt <= STRLEN) begin
+							io_dout[7:0] <= conf_byte[7] ? conf_dyn_chr : conf_byte;
+							dyn_prev <= conf_byte[7];
+							if(conf_byte[7] & ~dyn_prev) dyn_runs <= dyn_runs + 1'd1;
+						end
 
 				// reading sd card status
 				'h16: if(!byte_cnt[MAX_W:2]) begin

@@ -123,7 +123,7 @@ module jtframe_mister #(parameter
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client (game side)
 // Soundtrack slots: six image slots (cps_slot_unit's rx and tx).
-    output [142:0] slot_rx, input [62:0] slot_tx,
+    output [145:0] slot_rx, input [62:0] slot_tx,
 `ifdef CPS2_UNIFIED
     output          cpsp_game_hold,
     output          cpsp_music_reset,
@@ -565,22 +565,10 @@ assign joystick2 = joyusb_2;
     assign hps_din = ioctl_din;
 `endif
 
-// Core-supplied config string text ({{ status N }} in cfgstr)
+// Core-supplied config string text ({{ text N }} in cfgstr)
 wire [6:0] conf_dyn_idx;
+wire [3:0] conf_dyn_field;
 wire [7:0] conf_dyn_chr;
-`ifdef CPSPLUS
-// The first reason a CPS+ launcher or slot is out (slot_tx[62:54])
-cps_osd_status u_cps_status(
-    .clk  ( clk_rom          ),
-    .who  ( slot_tx[56:54]   ),
-    .rule ( slot_tx[62:57]   ),
-    .idx  ( conf_dyn_idx     ),
-    .chr  ( conf_dyn_chr     )
-);
-`else
-assign conf_dyn_chr = 8'h20;
-`endif
-
 `ifdef CPSPLUS
 wire [127:0] full_status;
 wire [6:0] disk_mount, disk_ack;
@@ -589,8 +577,38 @@ wire [13:0] disk_addr;
 wire disk_wr;
 wire [7:0] disk_data;
 assign status=full_status[63:0];
+// Soundtrack page: the slots' pack titles, the active key's marker, the
+// status row (the first reason a launcher or slot is out), and the chosen
+// key written back to status[73:71]. A trigger bit reads 0 when written back.
+wire [2:0] cps_chosen;
+wire       cps_status_set;
+cps_osd_page u_cps_page(
+    .clk      ( clk_rom          ),
+    .mounted  ( disk_mount[6:1]  ),
+    .ack      ( disk_ack[6:1]    ),
+    .lba      ( slot_tx[46:15]   ),
+    .wr       ( disk_wr          ),
+    .addr     ( disk_addr        ),
+    .data     ( disk_data        ),
+    .effective( slot_tx[8:6]     ),
+    .who      ( slot_tx[56:54]   ),
+    .rule     ( slot_tx[62:57]   ),
+    .field    ( conf_dyn_field   ),
+    .idx      ( conf_dyn_idx     ),
+    .chr      ( conf_dyn_chr     ),
+    .osd      ( full_status[70:64] ),
+    .saved    ( full_status[73:71] ),
+    .chosen   ( cps_chosen       ),
+    .save     ( cps_status_set   )
+);
+wire [127:0] cps_status_in = {full_status[127:74], cps_chosen, 7'd0, full_status[63:0]};
 assign slot_rx={hps_download && hps_index[7:0]==8'd6,hps_wr,hps_addr,hps_dout,
-                disk_mount[6:1],disk_size,disk_ack[6:1],disk_wr,disk_addr,disk_data,full_status[70:64]};
+                disk_mount[6:1],disk_size,disk_ack[6:1],disk_wr,disk_addr,disk_data,full_status[73:64]};
+`else
+assign conf_dyn_chr = 8'h20;
+`endif
+
+`ifdef CPSPLUS
 hps_io #(
     .VDNUM(7),.STRLEN(`JTFRAME_MR_STRLEN),.PS2DIV(32),.WIDE(`JTFRAME_MR_FASTIO),.BLKSZ(1)
 `else
@@ -605,11 +623,14 @@ hps_io #(
     .buttons         ( buttons        ),
 `ifdef CPSPLUS
     .status          ( full_status    ),
+    .status_in       ( cps_status_in  ),
+    .status_set      ( cps_status_set ),
 `else
     .status          ( status         ),
 `endif
     .status_menumask ( status_menumask),
     .conf_dyn_idx    ( conf_dyn_idx   ),
+    .conf_dyn_field  ( conf_dyn_field ),
     .conf_dyn_chr    ( conf_dyn_chr   ),
     .gamma_bus       ( gamma_bus      ),
     .direct_video    ( direct_video   ),

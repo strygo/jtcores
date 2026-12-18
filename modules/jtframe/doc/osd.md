@@ -99,7 +99,9 @@ Credits/Pause are handled differently in MiSTer vs MiST. For MiSTer, bit 12 sets
 
 Option visibility in MiSTer is controlled in [jtframe_mister.sv](../target/mister/jtframe_mister.sv) using the `status_menumask` variable.
 
-A MiSTer config string template can reserve core-supplied text with `{{ status N }}`, which emits N bytes 0x80 to 0x80+N-1. The menu reads the config string again each time it opens, and _hps_io_ replaces byte 0x80+k with the core's character k (`conf_dyn_idx`, `conf_dyn_chr`). CPS+ uses it for its status row. The string, padded with zeros, fills **JTFRAME_MR_STRLEN** bytes; _jtframe cfgstr_ fails if it does not fit.
+A MiSTer config string template can reserve core-supplied text with `{{ text N }}`, which emits N bytes 0x80 to 0x80+N-1. The menu reads the config string again each time it opens, and _hps_io_ replaces byte 0x80+k with character k of a text field (`conf_dyn_field`, `conf_dyn_idx`, `conf_dyn_chr`). Each run of such bytes is a field, numbered from 0 in string order, so two fields must not touch. CPS+ uses fields 0-6 for the Soundtrack page rows (pack titles and the active key's marker) and field 7 for its status row. The string, padded with zeros, fills **JTFRAME_MR_STRLEN** bytes; _jtframe cfgstr_ fails if it does not fit.
+
+CPS+ keeps the key chosen on the Soundtrack page in status bits 71-73, which no row shows: the core writes it back to Main (`status_in`, `status_set`) after a choice, and Main stores it with the game's other settings when the player uses *Save settings*. At boot the core selects that key again if its slot is admitted.
 
 If **JTFRAME_OSD_VOL** is set, the dip_fxlevel inputs to the game module will vary according to the following table:
 

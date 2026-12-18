@@ -24,7 +24,7 @@ module cps_early_unit #(
     parameter integer BOOT_LIMIT=192000000, READ_LIMIT=768000000
 )(
     input wire clk, reset, native_ready, pause, cen_sample, cen_frame,
-    input wire [142:0] rx, output wire [62:0] tx,
+    input wire [145:0] rx, output wire [62:0] tx,
     input wire rom_wr, input wire [26:0] rom_addr, input wire [7:0] rom_data,
     // 68000: the CPS-1 latch or the QSound mailbox byte writes.
     input wire game_wr, input wire [23:0] game_addr, input wire [7:0] game_data,

@@ -17,8 +17,8 @@
 
 // CPS+ 2.0 status row on the Soundtrack page: the first reason the launcher
 // or a slot is out, as the contract names it (CONTRACT_2_0.md). The config
-// string reserves WIDTH characters ({{ status 24 }}); hps_io asks for
-// character idx while the menu reads the string.
+// string reserves WIDTH characters ({{ text 24 }}, field 7 of
+// cps_osd_page); hps_io asks for character idx while the menu reads it.
 //   who 7, rule n   "Launcher: L4"
 //   who 7, rule 0   "Launcher: B6"            (a family this core does not serve)
 //   who s, rule n   "Pack 3: B1"

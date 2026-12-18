@@ -35,7 +35,7 @@ d5P1oAD,Crop Offset,0,2,4,8,10,12,-12,-10,-8,-6,-4,-2;
 {{ if .CORE_OSD }}
     {{ .CORE_OSD }}
 {{ end }}
-{{ if .CPSPLUS }}H4h4S1,CPK,1;H4h4S2,CPK,2;H4h4S3,CPK,3;H4h4S4,CPK,4;H4h4S5,CPK,5;H4h4S6,CPK,6;P2,Soundtrack;H4hDP2T[64],Original;H4HDhEP2T[64],Original;H4HDHEhFP2T[64],Original;H4HDHEHFP2T[64],Original *;H4H7HDP2T[65],Soundtrack 1;H4H7hDhEP2T[65],Soundtrack 1;H4H7hDHEhFP2T[65],Soundtrack 1;H4H7hDHEHFP2T[65],Soundtrack 1 *;H4H8hDP2T[66],Soundtrack 2;H4H8HDHEP2T[66],Soundtrack 2;H4H8HDhEhFP2T[66],Soundtrack 2;H4H8HDhEHFP2T[66],Soundtrack 2 *;H4H9HDP2T[67],Soundtrack 3;H4H9hDHEP2T[67],Soundtrack 3;H4H9hDhEhFP2T[67],Soundtrack 3;H4H9hDhEHFP2T[67],Soundtrack 3 *;H4HAhDP2T[68],Soundtrack 4;H4HAHDhEP2T[68],Soundtrack 4;H4HAHDHEHFP2T[68],Soundtrack 4;H4HAHDHEhFP2T[68],Soundtrack 4 *;H4HBHDP2T[69],Soundtrack 5;H4HBhDhEP2T[69],Soundtrack 5;H4HBhDHEHFP2T[69],Soundtrack 5;H4HBhDHEhFP2T[69],Soundtrack 5 *;H4HChDP2T[70],Soundtrack 6;H4HCHDHEP2T[70],Soundtrack 6;H4HCHDhEHFP2T[70],Soundtrack 6;H4HCHDhEhFP2T[70],Soundtrack 6 *;P2-,{{ status 24 }};P2OEF,Pack Volume,100%,125%,150%,75%;{{ end }}
+{{ if .CPSPLUS }}H4h4S1,CPK,1;H4h4S2,CPK,2;H4h4S3,CPK,3;H4h4S4,CPK,4;H4h4S5,CPK,5;H4h4S6,CPK,6;P2,Soundtrack;H4P2T[64],{{ text 28 }};H4H7P2T[65],{{ text 28 }};H4H8P2T[66],{{ text 28 }};H4H9P2T[67],{{ text 28 }};H4HAP2T[68],{{ text 28 }};H4HBP2T[69],{{ text 28 }};H4HCP2T[70],{{ text 28 }};P2-,{{ text 24 }};P2OEF,Pack Volume,100%,125%,150%,75%;{{ end }}
 {{ if .JTFRAME_JOY1_POS }}          OIJ,Player 1 character,First,Second,Third,Fourth; {{ end }}
 {{ if .JTFRAME_OSD_VOL }}           O67,FX volume,high,highest,lowest,low; {{ end }}
 {{ if .JTFRAME_OSD_TEST }}          OA,Service mode,Off,On; {{ end }}

@@ -43,6 +43,7 @@ module cps_engine20 #(
     output wire [SLOTS:1] rd, output wire [31:0] lba, output wire [5:0] blocks,
     // OSD: a pressed soundtrack button (0 = Original).
     input wire osd_select, input wire [2:0] osd_key,
+    input wire [2:0] saved_key,       // the key Main kept for this game (0: none)
     output wire hold, live, output wire [SLOTS:1] present, output wire [2:0] effective,
     output wire [1:0] family, output wire [23:0] mailbox_base,
     // 68000 byte writes to the sound area (a level for the whole access).
@@ -218,7 +219,7 @@ module cps_engine20 #(
         .sound_data(sound_data), .inj_we(inj_we), .inj_offset(inj_offset), .inj_data(inj_data),
         .frame(frame), .pause(paused), .fail_wr(fail_wr), .fail_slot(fail_slot), .ended(ended),
         // A page is known bad only once it has been read: that arrives as fail_wr (R1, X17).
-        .sel_host(osd_select), .sel_host_key({13'd0,osd_key}), .sel_game(sel_game),
+        .sel_host(osd_select), .sel_host_key({13'd0,osd_key}), .boot_key(saved_key), .sel_game(sel_game),
         .sel_game_key(sel_game_key), .query_wr(query_wr), .query_cue(query_cue),
         .seq(seq), .pub_caps(pub_caps), .pub_avail(pub_avail), .pub_active(pub_active),
         .pub_pending(pub_pending), .pub_status(pub_status), .q_cue(q_cue), .q_result(q_result),
