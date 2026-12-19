@@ -35,5 +35,7 @@ cpsplus:
       - cps_slot_position.sv
       - cps_slot_player.sv
       - cps_level_glide.sv
+      - cps_latch_cdc.sv
+      - cps_latch_cdc.sdc
       - cpsplus_adx.v
       - cpsplus_dbg_overlay.v

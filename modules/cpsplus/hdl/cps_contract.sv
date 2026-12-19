@@ -498,7 +498,9 @@ module cps_contract #(parameter integer SLOTS=6)(
             // on the kinds port B read for this byte).
             S_LATCH: begin
                 latch<=ev_data[7:0];
-                present_on<=0;
+                // X13: only a changed byte from the game ends a presentation;
+                // many games rewrite the same byte every frame.
+                if(ev_data[7:0]!=latch || !`CPS_ON(R_X13)) present_on<=0;
                 if(!(ev_data[7:0]!=latch || !`CPS_ON(R_X13)) || ev_data[7:0]==h_idle) begin
                     `CALL(S_SETTLE, S_IDLE)
                 end else begin

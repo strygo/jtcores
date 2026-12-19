@@ -411,16 +411,17 @@ end
 // a level held for the whole frame a suppressed command sits in the latch;
 // a 2-FF resync into clk48 makes the mux glitch-free (cpsp_idle is a
 // load-time constant = 0xff).  A CPS+ 2.0 launcher instead hands the sound
-// CPU the controller's latch, which a blocked command never reaches.
+// CPU the controller's latch, which a blocked command never reaches; the
+// byte crosses from 96 MHz with a toggle hand-off (cps_latch_cdc).
 wire       early_live;
 wire [7:0] early_latch;
 reg        early_live_s;
-reg  [7:0] early_latch_s;
+wire [7:0] early_latch_s;
 always @(posedge clk48) begin
     cpsp_sub_s    <= { cpsp_sub_s[0], cpsp_sub };
     early_live_s  <= early_live;
-    early_latch_s <= early_latch;
 end
+cps_latch_cdc u_latch_cdc(.clk(clk), .clk48(clk48), .din(early_latch), .dout(early_latch_s));
 wire [7:0] snd_latch0_snd = early_live_s ? early_latch_s : cpsp_sub_s[1] ? cpsp_idle : snd_latch0;
 
 // exact per-track sample cen: cen = clk * n / m (any rate, 96 MHz master)
