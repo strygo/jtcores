@@ -31,6 +31,13 @@
 // R1: a host knows a page is bad only once it has read it. Every failed
 // read, the first one at a track's start included, arrives as fail_wr and
 // acts as a switch to Original (X17).
+//
+// X19, same track: only the player's row fetch knows a row's audio offset.
+// A command's start that could continue the playing recording (same slot,
+// not fading, not at a held fade level, not ended) is sent with start_cont and changes nothing here
+// until the feed answers: the same audio continues and nothing changes
+// (the cue to replay stays), or a different one starts and the start and
+// its cue are applied then.
 module cps_contract #(parameter integer SLOTS=6)(
     input wire clk, reset,
     input wire machine,                // with reset: a machine reset (X18), not a relaunch
@@ -73,6 +80,9 @@ module cps_contract #(parameter integer SLOTS=6)(
     output reg [15:0] q_cue, output reg [1:0] q_result,
     // Player.
     output reg start, stop, output reg playing, output reg [2:0] play_slot,
+    // The row a start asks for, and X19: continue if its audio is playing.
+    output reg [2:0] start_slot, output reg [15:0] start_cmd, output reg start_cont,
+    input wire cont_done, cont_same, input wire [2:0] cont_slot, input wire [12:0] cont_cmd,
     output reg [15:0] play_cmd, output reg held, fading, output reg [5:0] level,
     output reg [SLOTS:1] failed, output wire [2:0] effective, output reg [1:0] pending,
     output wire busy
@@ -218,6 +228,12 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [31:0] f_left, f_total;
     reg [15:0] pend_stop;
     reg [2:0] pend_new;
+    // X19: a start waiting for the feed's answer, and its cue.
+    reg t_pend, t_cue_ok, t_cue_b, f_cont, f_same, st_cont;
+    reg [2:0] t_slot, t_kind;
+    reg [15:0] t_cmd;
+    reg [4:0] t_cue_n, t_cue_ord[0:30];
+    reg [7:0] t_cue_val[0:31];
     reg [7:0] latch, present_val, blocked_val;
     reg [3:0] present_n;
     reg present_on, blocked_on;
@@ -257,7 +273,8 @@ module cps_contract #(parameter integer SLOTS=6)(
         S_RESUMED2=37, S_RESUMED3=38, S_SETTLE=39, S_FAIL=40, S_QUERY=41, S_QUERY2=42,
         S_FRAME=43, S_FRAME2=44, S_FRAME3=45, S_FRAME4=46, S_FRAME5=47, S_LEVEL=48,
         S_LEVEL2=49, S_PUBLISH=50, S_DIV=51, S_LOOK=52, S_LOOK2=53, S_PAUSE=54,
-        S_SFADE3=55, S_SFADE4=56, S_SFADE5=57, S_SFADE6=58, S_LEVEL3=59, S_LEVEL4=60;
+        S_SFADE3=55, S_SFADE4=56, S_SFADE5=57, S_SFADE6=58, S_LEVEL3=59, S_LEVEL4=60,
+        S_CONT=61;
     reg [6:0] st;
     reg [6:0] stk[0:7];
     reg [2:0] sp;
@@ -372,6 +389,7 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [2:0] bus_wait=0;
     always @(posedge clk) bus_wait<=g_box || g_hold || g_latch ? 3'd4 : bus_wait-{2'd0,bus_wait!=0};
     assign busy=st!=S_IDLE || gq_n!=0 || f_sound || f_frame || f_pause || f_query || f_fail!=0 ||
+                t_pend || f_cont ||
                 (ready && !started) || bus_wait!=0;
     wire sel_ok=sreq_key<=31 && (sreq_key==0 || (sreq_key<=SLOTS && pub_avail[sreq_key[2:0]]));
 
@@ -394,6 +412,7 @@ module cps_contract #(parameter integer SLOTS=6)(
             sreq_valid<=0; failed_select<=0; pub_valid<=0; seq<=0;
             q_cue<=0; q_result<=0; pub_caps<=0; pub_avail<=0; pub_active<=0; pub_pending<=16'hffff;
             pub_status<=0; look_cmd<=0; play_slot<=0; play_cmd<=0; st_slot<=0; st_cmd<=0;
+            t_pend<=0; t_cue_ok<=0; f_cont<=0; st_cont<=0; start_cont<=0;
             for(i=0;i<32;i=i+1) shadow[i]<=0;
         end else begin
             // ---------------------------------------------- bus side
@@ -429,6 +448,10 @@ module cps_contract #(parameter integer SLOTS=6)(
             if(pause!=pause_seen && started) begin pause_seen<=pause; f_pause<=1; end
             if(fail_wr && started && fail_slot>=1 && fail_slot<=SLOTS) f_fail[fail_slot]<=1;
             if(query_wr && started) begin f_query<=1; f_cue<=query_cue; end
+            // X19: the feed's answer for the waiting start (a stale one is ignored).
+            if(cont_done && t_pend && cont_slot==t_slot && cont_cmd==t_cmd[12:0]) begin
+                f_cont<=1; f_same<=cont_same;
+            end
             // Audio 1.x selections: the host's wins over a game's in one frame (D8).
             if(sel_host && started) begin sreq_valid<=1; sreq_key<=sel_host_key; sreq_host<=1; end
             else if(sel_game && started && !(sreq_valid && sreq_host && `CPS_ON(R_D8))) begin
@@ -441,6 +464,8 @@ module cps_contract #(parameter integer SLOTS=6)(
                 sp<=0;
                 if(ready && !started) begin
                     started<=1; st<=S_INIT;
+                end else if(f_cont) begin
+                    f_cont<=0; st<=S_CONT;
                 end else if(gq_n!=0 && started) begin
                     ev_data<=gq_data[gq_rd]; ev_fwd<=gq_fwd[gq_rd]; gq_rd<=gq_rd+1'b1;
                     st<=gq_kind[gq_rd]==G_COMMIT ? S_COMMIT : gq_kind[gq_rd]==G_HOLD ? S_HOLD : S_LATCH;
@@ -560,18 +585,27 @@ module cps_contract #(parameter integer SLOTS=6)(
                     if(is_song_q) set_cue(0);
                     `RET
                 end else if(lk_q[cslot][2]) begin
-                    st_slot<=cslot; st_cmd<=c; st_kind<=lk_q[cslot];
+                    st_slot<=cslot; st_cmd<=c; st_kind<=lk_q[cslot]; st_cont<=1;
                     `CALL(S_START, S_CMD_PLAYED)
                 end else if((lk_q[cslot]==K_RELEASE && `CPS_ON(R_X2)) || lk_q[cslot]==K_STOP) begin
                     stop_why<=lk_q[cslot]==K_RELEASE ? W_RELEASE : W_STOP;
                     `CALL(S_STOP, S_CMD_STOPPED)
                 end else begin
+                    // Leave and block rows: a song command still becomes the
+                    // current cue (blocked or not), as on Original (X2).
+                    if(is_song_q && `CPS_ON(R_X2)) set_cue(lk_q[cslot][1] && `CPS_ON(R_X1));
                     fwd<=!(lk_q[cslot][1] && `CPS_ON(R_X1));
                     `RET
                 end
             end
             S_CMD_PLAYED: begin
-                set_cue(rkind[1] && `CPS_ON(R_X1));
+                if(t_pend) begin
+                    // X19: the cue waits with its start for the feed's answer.
+                    t_cue_ok<=1; t_cue_b<=rkind[1] && `CPS_ON(R_X1);
+                    t_cue_n<=cmd_byte ? 5'd0 : cmt_n;
+                    for(int q=0;q<31;q=q+1) t_cue_ord[q]<=cmt_ord[q];
+                    for(int q=0;q<32;q=q+1) t_cue_val[q]<=cmt_val[q];
+                end else set_cue(rkind[1] && `CPS_ON(R_X1));
                 fwd<=!(rkind[1] && `CPS_ON(R_X1));
                 `RET
             end
@@ -631,6 +665,7 @@ module cps_contract #(parameter integer SLOTS=6)(
             end
             // ------------------------------------------- start / stop
             S_STOP: begin
+                t_pend<=0; f_cont<=0;           // the feed drops a waiting fetch
                 if(playing) begin
                     `EV(("EV stop %0d %0d %0d", play_slot, play_cmd, stop_why));
                     stop<=1;
@@ -639,10 +674,38 @@ module cps_contract #(parameter integer SLOTS=6)(
                 `RET
             end
             S_START: begin
-                playing<=1; play_slot<=st_slot; play_cmd<=st_cmd; play_kind<=st_kind;
-                level<=UNITY; fading<=0; held<=0; start<=1;
+                start<=1; start_slot<=st_slot; start_cmd<=st_cmd; st_cont<=0; f_cont<=0;
+                // The bench reads "continued" after this line as a continue.
                 `EV(("EV start %0d %0d", st_slot, st_cmd));
+                if(st_cont && `CPS_ON(R_X19) && playing && play_slot==st_slot && !fading && level==UNITY &&
+                   !ended) begin
+                    start_cont<=1; t_pend<=1; t_cue_ok<=0;
+                    t_slot<=st_slot; t_cmd<=st_cmd; t_kind<=st_kind;
+                end else begin
+                    start_cont<=0; t_pend<=0;
+                    playing<=1; play_slot<=st_slot; play_cmd<=st_cmd; play_kind<=st_kind;
+                    level<=UNITY; fading<=0; held<=0;
+                end
                 `RET
+            end
+            // X19: the feed's answer. The same audio continues untouched;
+            // otherwise the start and its cue apply now.
+            S_CONT: begin
+                t_pend<=0;
+                if(!t_pend) ;                   // answered after a stop or a newer start
+                else if(f_same) begin
+                    `EV(("EV continued %0d %0d", t_slot, t_cmd));
+                end else begin
+                    playing<=1; play_slot<=t_slot; play_cmd<=t_cmd; play_kind<=t_kind;
+                    level<=UNITY; fading<=0; held<=0;
+                    if(t_cue_ok) begin
+                        cue_valid<=1; cue_live<=1; cue_cmd<=t_cmd; cue_blocked<=t_cue_b;
+                        cue_n<=t_cue_n;
+                        for(int q=0;q<31;q=q+1) cue_ord[q]<=t_cue_ord[q];
+                        for(int q=0;q<32;q=q+1) cue_val[q]<=t_cue_val[q];
+                    end
+                end
+                st<=S_IDLE;
             end
             // ------------------------------------- select / apply / switch
             S_SELECT: begin
@@ -659,7 +722,8 @@ module cps_contract #(parameter integer SLOTS=6)(
             S_SWITCH: begin
                 `EV(("EV switch %0d %0d", sw_old, sw_new));
                 if(sw_old==sw_new) `RET
-                else if(playing && (play_kind[0] || fading || level!=UNITY) && `CPS_ON(R_X12)) `RET
+                // X12: only a fade or a held fade level defers a switch.
+                else if(playing && (fading || level!=UNITY) && `CPS_ON(R_X12)) `RET
                 else if(!cue_valid || !cue_live) begin
                     stop_why<=W_SWITCH; st<=S_STOP;
                 end else begin
@@ -669,7 +733,8 @@ module cps_contract #(parameter integer SLOTS=6)(
             S_SWITCH2: begin
                 sw_kind<=lk_q[sw_new];
                 stop_why<=W_SWITCH;
-                if(lk_q[sw_new][2] && !lk_q[sw_new][0]) begin
+                // Any play row, one-shot or loop, starts from the top (X11).
+                if(lk_q[sw_new][2]) begin
                     if(!cue_blocked && lk_q[sw_new][1]) begin
                         if(stop_of(sw_new)==0 || !`CPS_ON(R_X14)) st<=S_STOP;
                         else `CALL(S_STOP, S_SWITCH_INJ)
@@ -876,6 +941,7 @@ module cps_contract #(parameter integer SLOTS=6)(
         integer t;
         begin
             cue_valid<=1; cue_live<=1; cue_cmd<=c; cue_blocked<=b;
+            t_cue_ok<=0;                    // a later cue wins over a waiting one
             cue_n<=cmd_byte ? 5'd0 : cmt_n;
             for(t=0;t<31;t=t+1) cue_ord[t]<=cmt_ord[t];
             for(t=0;t<32;t=t+1) cue_val[t]<=cmt_val[t];

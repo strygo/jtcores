@@ -200,8 +200,12 @@ module cps_engine20 #(
     wire [4:0] pub_status;
     wire [1:0] q_result, pending;
     wire [SLOTS:1] slot_failed;
-    wire c_start, c_stop, playing, fading, busy;
-    wire [15:0] play_cmd;
+    wire c_start, c_stop, playing, fading, busy, c_cont;
+    wire [15:0] play_cmd, c_cmd;
+    wire [2:0] c_slot_st;
+    reg cont_done, cont_same;
+    reg [2:0] want_slot;             // the row of the latest start (feed below)
+    reg [12:0] want_cmd;
     reg ended;
     assign present=admitted & ~slot_failed;
     cps_contract #(.SLOTS(SLOTS)) u_contract(.clk(clk), .reset(game_reset || !live), .machine(game_reset && live),
@@ -224,6 +228,8 @@ module cps_engine20 #(
         .seq(seq), .pub_caps(pub_caps), .pub_avail(pub_avail), .pub_active(pub_active),
         .pub_pending(pub_pending), .pub_status(pub_status), .q_cue(q_cue), .q_result(q_result),
         .start(c_start), .stop(c_stop), .playing(playing), .play_slot(play_slot),
+        .start_slot(c_slot_st), .start_cmd(c_cmd), .start_cont(c_cont),
+        .cont_done(cont_done), .cont_same(cont_same), .cont_slot(want_slot), .cont_cmd(want_cmd),
         .play_cmd(play_cmd), .held(held), .fading(fading), .level(level), .failed(slot_failed),
         .effective(effective), .pending(pending), .busy(busy));
 
@@ -256,10 +262,20 @@ module cps_engine20 #(
     // ------------------------------------------------------------- feed
     // A start fetches its row, fills the incoming cache lane and commits
     // once primed. The previous recording keeps playing until then.
+    //
+    // X19: a start sent with c_cont continues when its row's audio offset
+    // is the last started row's, in the same slot, and that recording is
+    // still filling or playing and has not finished. Then the fill or the
+    // playback goes on untouched. The answer goes back to the controller
+    // (cont_done) either way. A start while an ordinary start's row is
+    // still being fetched cannot be compared: it starts.
     localparam [1:0] F_IDLE=0, F_FETCH=1, F_FILL=2, F_PLAY=3;
-    reg [1:0] fs;
-    reg [2:0] want_slot;
-    reg [12:0] want_cmd;
+    reg [1:0] fs, prev_fs;
+    reg cont_q, old_done, last_ok;
+    reg [2:0] last_slot;
+    reg [31:0] last_off;
+    wire same_row=last_ok && want_slot==last_slot && row_raw[31:0]==last_off &&
+        (prev_fs==F_FILL || (prev_fs==F_PLAY && !old_done));
     // Only the row of the latest start counts; the disk can still be
     // fetching an older one.
     wire mine=row_got==want_cmd && row_got_slot==want_slot;
@@ -269,27 +285,41 @@ module cps_engine20 #(
         row_raw[119:96], 1'b0, row_raw[94:88], row_raw[87:64], 1'b0, row_raw[62:56],
         row_raw[55:32], 3'd0, 1'b0, row_raw[27:0]};
     always @(posedge clk) begin
-        prepare<=0; commit<=0; flush<=0; start<=0; stop<=0; row_req<=0;
+        prepare<=0; commit<=0; flush<=0; start<=0; stop<=0; row_req<=0; cont_done<=0;
         if(game_reset || !live) begin
-            fs<=F_IDLE; ended<=0; target<=0;
+            fs<=F_IDLE; ended<=0; target<=0; cont_q<=0; last_ok<=0;
             if(fs!=F_IDLE) begin stop<=1; flush<=1; end
         end else begin
             if(finished && fs==F_PLAY) ended<=1;
+            // X19: the playing recording can still finish while a row is fetched.
+            if(finished && fs==F_FETCH && cont_q && prev_fs==F_PLAY) old_done<=1;
             if(c_stop) begin
-                stop<=1; flush<=1; fs<=F_IDLE; ended<=0;
+                stop<=1; flush<=1; fs<=F_IDLE; ended<=0; cont_q<=0; last_ok<=0;
             end
             if(c_start) begin
-                row_req<=1; row_slot<=play_slot; row_cmd<=play_cmd[12:0];
-                want_slot<=play_slot; want_cmd<=play_cmd[12:0]; ended<=0;
-                // A fill still running for an older start is dropped.
-                if(fs==F_FILL) begin prepare<=1; target<=0; end
+                row_req<=1; row_slot<=c_slot_st; row_cmd<=c_cmd[12:0];
+                want_slot<=c_slot_st; want_cmd<=c_cmd[12:0]; ended<=0;
+                cont_q<=c_cont;
+                // What a continue resumes: the recording filling or playing,
+                // kept across a chain of continuable starts.
+                if(fs==F_FILL || fs==F_PLAY) begin prev_fs<=fs; old_done<=0; end
+                else if(!(fs==F_FETCH && cont_q)) prev_fs<=F_IDLE;
+                // A fill still running for an older start is dropped, unless
+                // this start may continue it.
+                if(fs==F_FILL && !c_cont) begin prepare<=1; target<=0; end
                 fs<=F_FETCH;
             end else case(fs)
                 F_FETCH: if(row_ready && mine) begin
-                    row<=player_row; target<=want_slot; prepare<=1; fs<=F_FILL;
+                    if(cont_q) begin cont_done<=1; cont_same<=same_row; cont_q<=0; end
+                    if(cont_q && same_row) fs<=prev_fs;
+                    else begin
+                        row<=player_row; target<=want_slot; prepare<=1; fs<=F_FILL;
+                        last_ok<=1; last_slot<=want_slot; last_off<=row_raw[31:0];
+                    end
                 end else if(row_fail && mine) begin
                     // fail_wr reports the slot; the controller switches (X17).
-                    fs<=F_IDLE;
+                    if(cont_q) begin cont_done<=1; cont_same<=0; cont_q<=0; end
+                    fs<=F_IDLE; last_ok<=0;
                 end
                 F_FILL: if(!prepare && primed) begin
                     commit<=1; start<=1; fs<=F_PLAY;
