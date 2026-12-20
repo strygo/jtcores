@@ -106,6 +106,9 @@ module cps_contract #(parameter integer SLOTS=6)(
     function automatic [1:0] replay_of(input [2:0] s); replay_of=replay_all[(s-1)*2+:2]; endfunction
     function automatic [5:0] verbs_of(input [2:0] s); verbs_of=verbs_all[(s-1)*6+:6]; endfunction
     reg [4:0] selected, applied;
+    // X12: a recording that a fade-deferred switch left playing in a slot
+    // that is no longer the effective one.
+    wire left=playing && play_slot!=effective && `CPS_ON(R_X12);
     assign effective=applied!=0 && applied<=SLOTS && admitted[applied[2:0]] && !failed[applied[2:0]] ?
         applied[2:0] : 3'd0;
     wire [SLOTS:1] healthy=admitted & ~failed;
@@ -555,7 +558,10 @@ module cps_contract #(parameter integer SLOTS=6)(
                 end
                 cslot<=effective; fwd<=1;
                 if(c>=h_control) begin
-                    if(effective!=0) begin
+                    // X4: controls reach the recording a deferred switch left (X12).
+                    if(left) begin
+                        ctrl_slot<=play_slot; `CALL(S_CFIND, S_CMD_CTRL)
+                    end else if(effective!=0) begin
                         ctrl_slot<=effective; `CALL(S_CFIND, S_CMD_CTRL)
                     end else if(cue_valid && `CPS_ON(R_X4)) begin
                         any_slot<=1; st<=S_CMD_ANY;
@@ -578,7 +584,11 @@ module cps_contract #(parameter integer SLOTS=6)(
                     any_slot<=any_slot+1'b1; st<=S_CMD_ANY;
                 end
             end
-            S_CMD_ROW: begin
+            // X12: the next song command first stops the recording a
+            // deferred switch left, then applies as its row says.
+            S_CMD_ROW: if(left && is_song_q) begin
+                stop_why<=W_SWITCH; `CALL(S_STOP, S_CMD_ROW)
+            end else begin
                 rkind<=lk_q[cslot];
                 k2<=!`CPS_ON(R_X2) && lk_q[cslot]==K_RELEASE ? K_LEAVE : lk_q[cslot];
                 if(cslot==0) begin
