@@ -26,13 +26,13 @@
 //   who 0           blank
 module cps_osd_status #(parameter integer WIDTH=24)(
     input wire clk,
-    input wire [2:0] who, input wire [5:0] rule,
+    input wire [2:0] who, input wire [6:0] rule,
     input wire [6:0] idx, output wire [7:0] chr
 );
 `include "cps_rules.svh"
     // Rule names: a letter and up to two digits.
-    function automatic [23:0] name(input [5:0] r);
-        reg [7:0] c, tens, ones; reg [5:0] n;
+    function automatic [23:0] name(input [6:0] r);
+        reg [7:0] c, tens, ones; reg [6:0] n;
         begin
             if(r>=R_L1 && r<=R_L11)      begin c="L"; n=r-R_L1+1; end
             else if(r==R_P1)             begin c="P"; n=1; end
@@ -47,10 +47,11 @@ module cps_osd_status #(parameter integer WIDTH=24)(
             else if(r==R_F1)             begin c="F"; n=1; end
             else if(r==R_V1)             begin c="V"; n=1; end
             else if(r>=R_D1 && r<=R_D10) begin c="D"; n=r-R_D1+1; end
+            else if(r>=R_C1 && r<=R_C9)  begin c="C"; n=r-R_C1+1; end
             else                         begin c="?"; n=0; end
-            tens = 8'd48 + {2'd0, n/6'd10};
-            ones = 8'd48 + {2'd0, n%6'd10};
-            name = n>=6'd10 ? {c, tens, ones} : {c, ones, " "};
+            tens = 8'd48 + {1'd0, n/7'd10};
+            ones = 8'd48 + {1'd0, n%7'd10};
+            name = n>=7'd10 ? {c, tens, ones} : {c, ones, " "};
         end
     endfunction
 

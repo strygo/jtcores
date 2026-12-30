@@ -123,7 +123,7 @@ module jtframe_mister #(parameter
 `ifdef CPSPLUS
     // CPS+ arranged-audio DDR client (game side)
 // Soundtrack slots: six image slots (cps_slot_unit's rx and tx).
-    output [146:0] slot_rx, input [62:0] slot_tx,
+    output [146:0] slot_rx, input [63:0] slot_tx,
 `ifdef CPS2_UNIFIED
     output          cpsp_game_hold,
     output          cpsp_music_reset,
@@ -593,7 +593,7 @@ cps_osd_page u_cps_page(
     .data     ( disk_data        ),
     .effective( slot_tx[8:6]     ),
     .who      ( slot_tx[56:54]   ),
-    .rule     ( slot_tx[62:57]   ),
+    .rule     ( slot_tx[63:57]   ),
     .field    ( conf_dyn_field   ),
     .idx      ( conf_dyn_idx     ),
     .chr      ( conf_dyn_chr     ),

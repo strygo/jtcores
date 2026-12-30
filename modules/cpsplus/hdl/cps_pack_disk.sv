@@ -64,7 +64,7 @@ module cps_pack_disk #(
     output wire disk_large,
     input wire want, input wire [3:0] want_page,
     output wire page_begin, beat_admit, output reg page_end,
-    input wire adm_done, input wire [5:0] adm_rule,
+    input wire adm_done, input wire [6:0] adm_rule,
     output wire [2:0] d_slot, output wire [2:0] d_page,
     input wire [3:0] d_first, d_end, input wire [27:0] d_size, input wire [31:0] d_page_crc,
     input wire [SLOTS*13-1:0] rows_all,
@@ -79,7 +79,7 @@ module cps_pack_disk #(
     output reg fail_wr, output reg [2:0] fail_slot,
     // Why each slot is out: its admission rule, or R_R1, R_P4 or R_READ
     // for a failure in play. Cleared by a relaunch (a reset clears play).
-    output wire [SLOTS*6-1:0] why_all,
+    output wire [SLOTS*7-1:0] why_all,
     output wire stuck_out
 );
     function automatic [31:0] crc(input [31:0] prev, input [7:0] b);
@@ -93,7 +93,7 @@ module cps_pack_disk #(
 
 `include "cps_rules.svh"
     // Not a contract rule: a transfer that failed or never answered.
-    localparam [5:0] R_READ=6'd63;
+    localparam [6:0] R_READ=7'd63;
     localparam [1:0] K_ADMIT=0, K_REFILL=1, K_AUDIO=2;
     localparam [3:0] IDLE=0, WAIT_ACK=1, RECEIVE=2, TAIL=3, VERIFY=4, CHECK=5, STUCK=6,
                      ISSUE=7, AWAIT=8, ROW=9, ROW_Q=10, ADDRESS=11, EXPECT=12, EXPECT_Q=13,
@@ -103,7 +103,7 @@ module cps_pack_disk #(
     reg [2:0] owner;
     reg [SLOTS:1] mounted_d, seen, tried, dead;
     reg [63:0] sizes[1:SLOTS];
-    reg [5:0] adm_why[1:SLOTS], run_why[1:SLOTS];
+    reg [6:0] adm_why[1:SLOTS], run_why[1:SLOTS];
     wire [SLOTS:1] arrivals=mounted & ~mounted_d;
     reg [27:0] boot_ticks;
     reg [29:0] read_ticks;
@@ -129,7 +129,7 @@ module cps_pack_disk #(
     function automatic [12:0] rows_of(input [2:0] q); rows_of=rows_all[(q-1)*13+:13]; endfunction
     genvar g;
     generate for(g=1;g<=SLOTS;g=g+1) begin : g_why
-        assign why_all[(g-1)*6+:6]=adm_why[g]!=0 ? adm_why[g] : run_why[g];
+        assign why_all[(g-1)*7+:7]=adm_why[g]!=0 ? adm_why[g] : run_why[g];
     end endgenerate
     assign stuck_out=stuck;
     assign d_slot=owner;
@@ -193,7 +193,7 @@ module cps_pack_disk #(
                 (kind==K_AUDIO && ~digest!=expected && `CPS_ON(R_R1));
 
     // A failed slot: out until relaunch or reset, reported once.
-    task automatic lose(input [2:0] q, input [5:0] why);
+    task automatic lose(input [2:0] q, input [6:0] why);
         begin
             if(!dead[q]) begin
                 dead[q]<=1; report[q]<=1;
@@ -265,9 +265,9 @@ module cps_pack_disk #(
             DRAIN: if(!pend) state<=BOOT;
             AWAIT: if(adm_done) begin
                 admitted[owner]<=adm_rule==0 && !job_bad;
-                adm_why[owner]<=adm_rule!=0 ? adm_rule : job_bad ? R_READ : 6'd0;
+                adm_why[owner]<=adm_rule!=0 ? adm_rule : job_bad ? R_READ : 7'd0;
 `ifdef SIMULATION
-                $display("ADMIT %0d %0d", owner, job_bad ? 6'd63 : adm_rule);
+                $display("ADMIT %0d %0d", owner, job_bad ? 7'd63 : adm_rule);
 `endif
                 state<=BOOT;
             end else if(want) begin

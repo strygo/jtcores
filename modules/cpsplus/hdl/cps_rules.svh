@@ -32,6 +32,8 @@ localparam [5:0] R_NONE=0,
 // Rules the RTL never reports as a rejection; codes past the 6-bit range
 // only switch the rule off in simulation.
 localparam [6:0] R_B6=64, R_X18=65, R_F2=66, R_D11=67, R_D12=68, R_X19=69;
+// The supplement (cpsplus/SUPPLEMENT_CONTRACT.md). C1 and C2 are reported.
+localparam [6:0] R_C1=70, R_C2=71, R_C3=72, R_C4=73, R_C5=74, R_C6=75, R_C7=76, R_C8=77, R_C9=78;
 `ifdef SIMULATION
 reg [127:0] rules_off;
 initial if(!$value$plusargs("rules_off=%h", rules_off)) rules_off=0;

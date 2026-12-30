@@ -103,8 +103,10 @@ audio rather than failing open.
 
 The page has one row per key: *Original*, then each admitted slot's pack
 title (header 0x18, up to 26 characters; a longer title is cut after its
-last whole word, and an empty one reads *Soundtrack N*). The active key
-is marked ` *`. `cps_osd_page` (in _jtframe_mister_) takes the titles
+last whole word, and an empty one reads *Soundtrack N*). A supplement
+(slot flag 2: a pack whose songs fill the gaps of the chosen one) has no
+row and is never a start choice or a saved key. The active key is marked
+` *`. `cps_osd_page` (in _jtframe_mister_) takes the titles
 from each slot's LBA 0 read and serves the rows through the config
 string's core text. A status row names the first reason a launcher or
 slot is out.

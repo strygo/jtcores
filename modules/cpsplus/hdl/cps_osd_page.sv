@@ -37,7 +37,7 @@ module cps_osd_page #(parameter integer NAME=26)(
     input wire [6:1] mounted, input wire [6:1] ack, input wire [31:0] lba,
     input wire wr, input wire [13:0] addr, input wire [7:0] data,
     input wire [2:0] effective,          // active key: 0 Original, 1-6 slots
-    input wire [2:0] who, input wire [5:0] rule,
+    input wire [2:0] who, input wire [6:0] rule,
     input wire [3:0] field, input wire [6:0] idx,
     output reg [7:0] chr,
     // The page's rows are triggers T[64+key] (osd). A choice is written back

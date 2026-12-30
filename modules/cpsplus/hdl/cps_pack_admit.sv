@@ -21,16 +21,17 @@
 // failure is reported in the model's order. Rows are narrowed by the
 // running set's target rules (X3) and written to the kind table:
 //   play row  {1, suppress, one_shot}    other row {0, suppress, stop}
-// The first admitted slot fixes the host's record layout (B4).
+// The first admitted slot fixes the host's record layout (B4). The
+// supplement's slot takes a pack of role 2 with that slot's fade law (C2).
 module cps_pack_admit #(parameter integer SLOTS=6)(
     input wire clk, reset,
     input wire [1:0] family, input wire [127:0] set_name,
     input wire [15:0] space_id, input wire [23:0] mailbox_base,
-    input wire start, input wire [2:0] slot, input wire [15:0] slot_id, input wire companion,
+    input wire start, input wire [2:0] slot, input wire [15:0] slot_id, input wire companion, supplement,
     input wire [27:0] disk_size, input wire disk_large,
     output reg want, output reg [3:0] want_page,
     input wire page_begin, beat, input wire [13:0] addr, input wire [7:0] data, input wire page_end,
-    output reg done, output reg [5:0] rule,
+    output reg done, output reg [6:0] rule,
     output reg kt_we, output reg [2:0] kt_slot, output reg [12:0] kt_row, output reg [2:0] kt_data,
     // Per-slot results, slot s at [s-1]. Control entries and page CRCs by port.
     output wire [SLOTS*13-1:0] rows_all, output wire [SLOTS*2-1:0] replay_all,
@@ -74,10 +75,10 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
     reg [2:0] state;
     reg [2:0] job;
     reg [15:0] job_id;
-    reg job_companion;
+    reg job_companion, job_supplement, fade_differs;
     reg [27:0] job_size;
     reg job_large;
-    reg [5:0] rule_q;
+    reg [6:0] rule_q;
     reg [3:0] page_no;
     // ------------------------------------------------------- header fields
     reg [31:0] magic, s1_sum, m1_sum, loc_magic, cpmd_tag, m1_crc, s1_crc, n32, lsize;
@@ -217,10 +218,11 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
     wire s2a=first!=(data_offset+64'd16383)>>14 || first==0 || last_page<=first ||
              {1'b0,last_page}>{1'b0,first}+9'd8 || n32==0 || n32>4608 || n32>trows || job_large ||
              lsize[31:28]!=0 || {4'd0,job_size}!=lsize || file_size!={32'd0,lsize} ||
-             {last_page,14'd0}>=lsize || !loc_tail || !s2_reserved || role>1 ||
+             {last_page,14'd0}>=lsize || !loc_tail || !s2_reserved || role>2 ||
              (cps1 && n32>256);
     wire s2b=used>{1'b0,pages,14'd0} || !s2_tail;
     wire s4=job_id[15:8]!=0 || key!=job_id[7:0] || role[0]!=job_companion;
+    wire role_differs=(role==2)!=job_supplement;
     wire m1=cpmd_tag!=32'h444d5043 || cpmd_ver!=3 || json_len==0 || json_len>1524 ||
             ~m1_sum!=m1_crc || !json_tail;
     wire m2a=dver!=1 || nt==0 || nt>16 || ns==0 || ns>48 || nr>32 || !dir_reserved || dflags[7:1]!=0;
@@ -240,18 +242,24 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
             o_alo[4:0]!=h_arg_lo || o_abyte[4:0]!=h_arg_byte || o_hs[4:0]!=h_hs ||
             pend!=h_pending || ready!=h_ready || dialect!=h_dialect || idle!=h_idle ||
             hold16!={3'd0,h_hold} || dflags[0]!=h_native);
+    // C2: hosts fade every recording by the first admitted slot's law. Both
+    // sides settle in the header page, long before the rule is taken.
+    always @(posedge clk)
+        fade_differs<=job_supplement && have_host && (law[2:0]!=h_law || c1!=h_c1 || c2!=h_c2);
     wire [5:0] header_rule=
         `CPS_ON(R_P1) && p1 ? R_P1 : `CPS_ON(R_P5) && p5 ? R_P5 : `CPS_ON(R_P6) && !p6_ok ? R_P6 :
         `CPS_ON(R_P9) && p9w ? R_P9 : `CPS_ON(R_S1) && s1 ? R_S1 : `CPS_ON(R_S2) && s2a ? R_S2 : R_NONE;
-    wire [5:0] final_rule=
-        `CPS_ON(R_P4) && p4_bad ? R_P4 : `CPS_ON(R_S2) && s2b ? R_S2 : `CPS_ON(R_S4) && s4 ? R_S4 :
+    wire [6:0] final_rule=
+        `CPS_ON(R_P4) && p4_bad ? R_P4 : `CPS_ON(R_S2) && s2b ? R_S2 :
+        `CPS_ON(R_C2) && role_differs ? R_C2 : `CPS_ON(R_S4) && s4 ? R_S4 :
         `CPS_ON(R_M1) && m1 ? R_M1 : `CPS_ON(R_M2) && m2a ? R_M2 : `CPS_ON(R_M2) && !m2_zero ? R_M2 :
         mt_hit && `CPS_ON(mt_rule) ? mt_rule : `CPS_ON(R_M3) && m3_bad ? R_M3 :
         `CPS_ON(R_M6) && m6b ? R_M6 : `CPS_ON(R_M4) && m4_bad ? R_M4 :
         `CPS_ON(R_M5) && m5_dir ? R_M5 : `CPS_ON(R_M5) && m5_native ? R_M5 : `CPS_ON(R_M7) && m7 ? R_M7 :
         rowa!=R_NONE && `CPS_ON(rowa) ? rowa : rowb!=R_NONE && `CPS_ON(rowb) ? rowb :
         `CPS_ON(R_B1) && !run_found ? R_B1 : `CPS_ON(R_B2) && b2 ? R_B2 :
-        `CPS_ON(R_B5) && b5 ? R_B5 : `CPS_ON(R_B4) && b4 ? R_B4 : R_NONE;
+        `CPS_ON(R_B5) && b5 ? R_B5 : `CPS_ON(R_B4) && b4 ? R_B4 :
+        `CPS_ON(R_C2) && fade_differs ? R_C2 : R_NONE;
 
     // --------------------------------------------------- one row's checks
     wire [31:0] w0=row[31:0], w1=row[63:32], w2=row[95:64], w3=row[127:96];
@@ -286,7 +294,7 @@ module cps_pack_admit #(parameter integer SLOTS=6)(
             for(k=1;k<=SLOTS;k=k+1) begin s_rows[k]<=0; s_replay[k]<=0; s_stop[k]<=0; s_verbs[k]<=0; end
         end else case(state)
             IDLE: if(start) begin
-                job<=slot; job_id<=slot_id; job_companion<=companion;
+                job<=slot; job_id<=slot_id; job_companion<=companion; job_supplement<=supplement;
                 job_size<=disk_size; job_large<=disk_large;
                 state<=HEADER; page_no<=0; want<=1; want_page<=0;
                 p5_entry<=1; loc_tail<=1; s2_reserved<=1; json_tail<=1; dir_reserved<=1; m2_zero<=1;

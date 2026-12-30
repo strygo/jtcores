@@ -38,6 +38,11 @@
 // until the feed answers: the same audio continues and nothing changes
 // (the cue to replay stays), or a different one starts and the start and
 // its cue are applied then.
+//
+// Supplement (cpsplus/SUPPLEMENT_CONTRACT.md): fill is the slot of a hidden
+// pack that plays the commands the applied slot leaves or releases, also on
+// Original. S_LOOK3 resolves the two slots' kinds into r_slot and r_kind; the
+// gate and the byte latch do the same on port B. With fill 0 nothing changes.
 module cps_contract #(parameter integer SLOTS=6)(
     input wire clk, reset,
     input wire machine,                // with reset: a machine reset (X18), not a relaunch
@@ -48,7 +53,7 @@ module cps_contract #(parameter integer SLOTS=6)(
     input wire ready,                  // launcher checked and every slot admitted
     // Launcher.
     input wire [1:0] family, input wire auto_launch, input wire [2:0] count,
-    input wire [5:0] companions, input wire [23:0] mailbox_base,
+    input wire [5:0] companions, input wire [2:0] fill, input wire [23:0] mailbox_base,
     // Admission.
     input wire [SLOTS:1] admitted, input wire have_host,
     input wire [4:0] h_cmd_hi, h_cmd_lo, h_arg_hi, h_arg_lo, h_arg_byte, h_hs,
@@ -108,10 +113,14 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [4:0] selected, applied;
     // X12: a recording that a fade-deferred switch left playing in a slot
     // that is no longer the effective one.
-    wire left=playing && play_slot!=effective && `CPS_ON(R_X12);
+    // The supplement's recording is always such a one.
+    wire left=playing && play_slot!=effective && (`CPS_ON(R_X12) || play_slot==fill);
     assign effective=applied!=0 && applied<=SLOTS && admitted[applied[2:0]] && !failed[applied[2:0]] ?
         applied[2:0] : 3'd0;
     wire [SLOTS:1] healthy=admitted & ~failed;
+    // The healthy supplement's slot, 0 = none. Settles a clock after a failure.
+    reg [2:0] fslot=0;
+    always @(posedge clk) fslot<=fill!=0 && fill<=SLOTS && healthy[fill] ? fill : 3'd0;
 
     // Kinds of the looked-up command in every slot (rows beyond the count leave).
     reg [15:0] look_cmd;
@@ -149,6 +158,12 @@ module cps_contract #(parameter integer SLOTS=6)(
     wire g_latch=live && byte_latch && game_wr && game_addr==lat_addr;
     wire [15:0] staged={h_cmd_hi!=0 ? shadow[h_cmd_hi] : 8'd0,shadow[h_cmd_lo]};
     wire [2:0] gk=effective==0 ? K_LEAVE : b_kinds[(effective-1)*3+:3];
+    wire [2:0] gf=fslot==0 ? K_LEAVE : b_kinds[(fslot-1)*3+:3];
+    // C3: whether the resolved row blocks. The applied slot decides unless it
+    // leaves or releases; then the supplement does when it plays.
+    function automatic row_blocks(input in, input [2:0] kd, input fin, input [2:0] fkd);
+        row_blocks=in && kd[2:1]!=0 ? kd[1] : fin && fkd[2] && fkd[1] && `CPS_ON(R_C3);
+    endfunction
     // The gate's table half: the staged command's kind in the applied slot.
     // Everything it reads settles clocks before the handshake write (the
     // command bytes are written at least one 68000 bus cycle earlier), so it
@@ -158,12 +173,15 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg gate_arm=0;
     reg [2:0] eff_q=0;
     reg [15:0] staged_q=0;
-    reg [12:0] rows_q=0;
+    reg [12:0] rows_q=0, frows_q=0;
+    reg [2:0] fslot_q=0;
     wire [2:0] gk_q=eff_q==0 ? K_LEAVE : b_kinds[(eff_q-1)*3+:3];
+    wire [2:0] gf_q=fslot_q==0 ? K_LEAVE : b_kinds[(fslot_q-1)*3+:3];
     always @(posedge clk) begin
         eff_q<=effective; staged_q<=staged; rows_q<=rows_of(effective);
-        gate_arm<=eff_q!=0 && staged_q<h_control && staged_q<{3'd0,rows_q} && gk_q[1] &&
-            `CPS_ON(R_X1);
+        fslot_q<=fslot; frows_q<=rows_of(fslot);
+        gate_arm<=staged_q<h_control && `CPS_ON(R_X1) &&
+            row_blocks(eff_q!=0 && staged_q<{3'd0,rows_q}, gk_q, staged_q<{3'd0,frows_q}, gf_q);
     end
     wire gate_table=g_commit && gate_arm;
     // A mailbox byte write lands a clock later (shadow, record), from
@@ -198,7 +216,7 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [3:0] gq_n;
     // Port B: the QSound gate reads the staged command ahead of the
     // handshake write; a byte latch reads the head of the event queue, so
-    // the latch decision below is ready in the clock S_LATCH shows the byte.
+    // the latch decision below settles in S_LATCH0, before S_LATCH shows the byte.
     assign b_row=byte_latch ? {5'd0,gq_data[gq_rd][7:0]} : staged[12:0];
 `ifdef SIMULATION
     // Mutations: gate a handshake only once the queue is empty (gate_wait),
@@ -254,13 +272,17 @@ module cps_contract #(parameter integer SLOTS=6)(
     // D12. MiSTer start choice for a launcher that is not automatic: the
     // saved key when it is Original or an admitted slot, otherwise the
     // lowest admitted slot, otherwise Original.
+    // C4: the supplement is never a choice.
+    reg  [SLOTS:1] choice;
+    integer    ck;
+    always @* for(ck=1;ck<=SLOTS;ck=ck+1) choice[ck]=admitted[ck] && (ck!=fill || !`CPS_ON(R_C4));
     wire       saved_set=boot_key[3] || boot_key[2:0]!=0;
-    wire       saved_ok=saved_set && (boot_key[2:0]==0 || (boot_key[2:0]<=SLOTS && admitted[boot_key[2:0]]));
+    wire       saved_ok=saved_set && (boot_key[2:0]==0 || (boot_key[2:0]<=SLOTS && choice[boot_key[2:0]]));
     reg  [2:0] first_key;
     integer    fk;
     always @* begin
         first_key=0;
-        for(fk=SLOTS;fk>=1;fk=fk-1) if(admitted[fk]) first_key=fk[2:0];
+        for(fk=SLOTS;fk>=1;fk=fk-1) if(choice[fk]) first_key=fk[2:0];
     end
     wire [2:0] start_key=saved_ok ? boot_key[2:0] : first_key;
     wire       keep_ok=!`CPS_ON(R_D12) || keep_key==0 || (keep_key<=SLOTS && admitted[keep_key[2:0]]);
@@ -277,7 +299,7 @@ module cps_contract #(parameter integer SLOTS=6)(
         S_FRAME=43, S_FRAME2=44, S_FRAME3=45, S_FRAME4=46, S_FRAME5=47, S_LEVEL=48,
         S_LEVEL2=49, S_PUBLISH=50, S_DIV=51, S_LOOK=52, S_LOOK2=53, S_PAUSE=54,
         S_SFADE3=55, S_SFADE4=56, S_SFADE5=57, S_SFADE6=58, S_LEVEL3=59, S_LEVEL4=60,
-        S_CONT=61;
+        S_CONT=61, S_LOOK3=62, S_LATCH0=63, S_FAIL2=64;
     reg [6:0] st;
     reg [6:0] stk[0:7];
     reg [2:0] sp;
@@ -291,8 +313,9 @@ module cps_contract #(parameter integer SLOTS=6)(
     reg [15:0] c, ev_data;
     reg ev_fwd, fwd, cmd_byte;
     wire [15:0] lbyte={8'd0,ev_data[7:0]};
-    wire latch_gate=effective!=0 && lbyte<h_control && lbyte<{3'd0,rows_of(effective)} && gk[1] &&
-        `CPS_ON(R_X1);
+    wire latch_gate=lbyte<h_control && `CPS_ON(R_X1) &&
+        row_blocks(effective!=0 && lbyte<{3'd0,rows_of(effective)}, gk, lbyte<{3'd0,rows_of(fslot)}, gf);
+    reg latch_dec;                       // latch_gate, settled in S_LATCH0
 `ifdef SIMULATION
     // Check: from the clock S_LATCH shows a command's byte until S_LATCH_END,
     // the sound CPU must not read it raw if the command ends up blocked.
@@ -305,7 +328,16 @@ module cps_contract #(parameter integer SLOTS=6)(
         if(st==S_LATCH_END) lwatch<=0;
     end
 `endif
-    reg [2:0] cslot, rkind, k2, st_slot, st_kind, sw_old, sw_new, sw_kind, ctrl_slot, any_slot;
+    // The slot a lookup asks for, and the slot and kind that decide (S_LOOK3).
+    reg [2:0] lslot, r_slot, r_kind;
+    // C9: the supplement is on one side of this command's change of slots.
+    wire layered=fill!=0 && (play_slot==fill || r_slot==fill);
+    // C6: the failed slot owns the recording, though another one is applied.
+    wire owns=fill!=0 && playing && play_slot==sw_old && `CPS_ON(R_C6);
+    // A repeated song still waiting for the feed's answer (X19) may become
+    // the current cue. With a supplement, switches and failures wait for it.
+    wire unanswered=fill!=0 && (t_pend || f_cont);
+    reg [2:0] rkind, k2, st_slot, st_kind, sw_old, sw_new, sw_kind, ctrl_slot, any_slot;
     reg [15:0] st_cmd, end_cmd, sel_key;
     reg [2:0] stop_why;
     reg [7:0] verb, cf_verb;
@@ -372,9 +404,10 @@ module cps_contract #(parameter integer SLOTS=6)(
         avail=7'd1;
         caps=count!=0 ? 4'd7 : 4'd0;
         for(i=1;i<=SLOTS;i=i+1) begin
-            if(`CPS_ON(R_D5) ? healthy[i] : admitted[i]) avail[i]=1'b1;
+            if((`CPS_ON(R_D5) ? healthy[i] : admitted[i]) && (i!=fill || !`CPS_ON(R_C4))) avail[i]=1'b1;
             if(healthy[i] && companions[i-1] && `CPS_ON(R_D9)) caps[3]=1'b1;
         end
+        if(fslot!=0 && `CPS_ON(R_C4)) caps[3]=1'b1;
         if(!`CPS_ON(R_D3)) caps=4'd7;
         pend_v=sreq_valid ? sreq_key : 16'hffff;
         if(selected!=applied) pend_v={11'd0,selected};
@@ -414,7 +447,7 @@ module cps_contract #(parameter integer SLOTS=6)(
             rec_n<=0; rec_has<=0; cmt_n<=0; cmt_has<=0; cue_n<=0; dv_i<=0; cf_idx<=0; cf_ph<=0;
             sreq_valid<=0; failed_select<=0; pub_valid<=0; seq<=0;
             q_cue<=0; q_result<=0; pub_caps<=0; pub_avail<=0; pub_active<=0; pub_pending<=16'hffff;
-            pub_status<=0; look_cmd<=0; play_slot<=0; play_cmd<=0; st_slot<=0; st_cmd<=0;
+            pub_status<=0; look_cmd<=0; play_slot<=0; play_cmd<=0; lslot<=0; r_slot<=0; r_kind<=0; st_slot<=0; st_cmd<=0;
             t_pend<=0; t_cue_ok<=0; f_cont<=0; st_cont<=0; start_cont<=0;
             for(i=0;i<32;i=i+1) shadow[i]<=0;
         end else begin
@@ -471,12 +504,12 @@ module cps_contract #(parameter integer SLOTS=6)(
                     f_cont<=0; st<=S_CONT;
                 end else if(gq_n!=0 && started) begin
                     ev_data<=gq_data[gq_rd]; ev_fwd<=gq_fwd[gq_rd]; gq_rd<=gq_rd+1'b1;
-                    st<=gq_kind[gq_rd]==G_COMMIT ? S_COMMIT : gq_kind[gq_rd]==G_HOLD ? S_HOLD : S_LATCH;
+                    st<=gq_kind[gq_rd]==G_COMMIT ? S_COMMIT : gq_kind[gq_rd]==G_HOLD ? S_HOLD : S_LATCH0;
                 end else if(f_sound) begin
                     f_sound<=0; `CALL(S_TRY, S_IDLE)
                 end else if(f_pause) begin
                     f_pause<=0; st<=S_PAUSE;
-                end else if(f_fail!=0) begin
+                end else if(f_fail!=0 && !unanswered) begin
                     f_fail[fail_pick]<=0; sw_old<=fail_pick; st<=S_FAIL;
                 end else if(f_query) begin
                     f_query<=0; q_cue<=f_cue; st<=S_QUERY;
@@ -524,6 +557,7 @@ module cps_contract #(parameter integer SLOTS=6)(
             // The byte and its block decision change together: the sound CPU
             // never sees a command that is blocked (the QSound gate's rule,
             // on the kinds port B read for this byte).
+            S_LATCH0: begin latch_dec<=latch_gate; st<=S_LATCH; end
             S_LATCH: begin
                 latch<=ev_data[7:0];
                 // X13: only a changed byte from the game ends a presentation;
@@ -532,10 +566,10 @@ module cps_contract #(parameter integer SLOTS=6)(
                 if(!(ev_data[7:0]!=latch || !`CPS_ON(R_X13)) || ev_data[7:0]==h_idle) begin
                     `CALL(S_SETTLE, S_IDLE)
                 end else begin
-                    blocked_on<=latch_gate; blocked_val<=ev_data[7:0];
+                    blocked_on<=latch_dec; blocked_val<=ev_data[7:0];
 `ifdef SIMULATION
                     if(latch_late) blocked_on<=0;
-                    ldec<=latch_gate;
+                    ldec<=latch_dec;
 `endif
                     c<=ev_data; cmd_byte<=1;
                     `CALL(S_CMD, S_LATCH_END)
@@ -556,7 +590,7 @@ module cps_contract #(parameter integer SLOTS=6)(
                     `EV(("EV cancel %0d", pending));
                     pending<=PEND_NONE;
                 end
-                cslot<=effective; fwd<=1;
+                lslot<=effective; fwd<=1;
                 if(c>=h_control) begin
                     // X4: controls reach the recording a deferred switch left (X12).
                     if(left) begin
@@ -585,26 +619,29 @@ module cps_contract #(parameter integer SLOTS=6)(
                 end
             end
             // X12: the next song command first stops the recording a
-            // deferred switch left, then applies as its row says.
-            S_CMD_ROW: if(left && is_song_q) begin
+            // deferred switch left, then applies as its row says. C9: so does
+            // a song on the other side of the supplement, unless its own
+            // recording replaces that one.
+            S_CMD_ROW: if(playing && play_slot!=r_slot && is_song_q &&
+                    (layered ? !r_kind[2] && `CPS_ON(R_C9) : `CPS_ON(R_X12))) begin
                 stop_why<=W_SWITCH; `CALL(S_STOP, S_CMD_ROW)
             end else begin
-                rkind<=lk_q[cslot];
-                k2<=!`CPS_ON(R_X2) && lk_q[cslot]==K_RELEASE ? K_LEAVE : lk_q[cslot];
-                if(cslot==0) begin
+                rkind<=r_kind;
+                k2<=!`CPS_ON(R_X2) && r_kind==K_RELEASE ? K_LEAVE : r_kind;
+                if(r_slot==0) begin
                     if(is_song_q) set_cue(0);
                     `RET
-                end else if(lk_q[cslot][2]) begin
-                    st_slot<=cslot; st_cmd<=c; st_kind<=lk_q[cslot]; st_cont<=1;
+                end else if(r_kind[2]) begin
+                    st_slot<=r_slot; st_cmd<=c; st_kind<=r_kind; st_cont<=1;
                     `CALL(S_START, S_CMD_PLAYED)
-                end else if((lk_q[cslot]==K_RELEASE && `CPS_ON(R_X2)) || lk_q[cslot]==K_STOP) begin
-                    stop_why<=lk_q[cslot]==K_RELEASE ? W_RELEASE : W_STOP;
+                end else if((r_kind==K_RELEASE && `CPS_ON(R_X2)) || r_kind==K_STOP) begin
+                    stop_why<=r_kind==K_RELEASE ? W_RELEASE : W_STOP;
                     `CALL(S_STOP, S_CMD_STOPPED)
                 end else begin
                     // Leave and block rows: a song command still becomes the
                     // current cue (blocked or not), as on Original (X2).
-                    if(is_song_q && `CPS_ON(R_X2)) set_cue(lk_q[cslot][1] && `CPS_ON(R_X1));
-                    fwd<=!(lk_q[cslot][1] && `CPS_ON(R_X1));
+                    if(is_song_q && `CPS_ON(R_X2)) set_cue(r_kind[1] && `CPS_ON(R_X1));
+                    fwd<=!(r_kind[1] && `CPS_ON(R_X1));
                     `RET
                 end
             end
@@ -715,7 +752,7 @@ module cps_contract #(parameter integer SLOTS=6)(
                         for(int q=0;q<32;q=q+1) cue_val[q]<=t_cue_val[q];
                     end
                 end
-                st<=S_IDLE;
+                if(resume_due) `CALL(S_SETTLE, S_IDLE) else st<=S_IDLE;
             end
             // ------------------------------------- select / apply / switch
             S_SELECT: begin
@@ -724,32 +761,44 @@ module cps_contract #(parameter integer SLOTS=6)(
             end
             S_APPLY: begin
                 if(selected==applied) `RET
-                else begin
+                else if(unanswered) begin
+                    resume_due<=1; `RET         // S_CONT applies it
+                end else begin
                     sw_old<=effective; applied<=selected; st<=S_APPLY2;
                 end
             end
             S_APPLY2: begin sw_new<=effective; st<=S_SWITCH; end
             S_SWITCH: begin
                 `EV(("EV switch %0d %0d", sw_old, sw_new));
-                if(sw_old==sw_new) `RET
+                if(sw_old==sw_new && fill==0) `RET
                 // X12: only a fade or a held fade level defers a switch.
-                else if(playing && (fading || level!=UNITY) && `CPS_ON(R_X12)) `RET
+                // C6: not when the recording's own slot has failed.
+                else if(playing && (fading || level!=UNITY) && `CPS_ON(R_X12) &&
+                        !(fill!=0 && failed[play_slot])) `RET
                 else if(!cue_valid || !cue_live) begin
                     stop_why<=W_SWITCH; st<=S_STOP;
                 end else begin
-                    look_cmd<=cue_cmd; `CALL(S_LOOK, S_SWITCH2)
+                    lslot<=sw_new; look_cmd<=cue_cmd; `CALL(S_LOOK, S_SWITCH2)
                 end
             end
-            S_SWITCH2: begin
-                sw_kind<=lk_q[sw_new];
+            // C5: the cue's row is the one playing, so it goes on. A slot's row
+            // for one command never changes, so the command identifies it.
+            S_SWITCH2: if(fill!=0 && playing && r_kind[2] && r_slot==play_slot && cue_cmd==play_cmd &&
+                          `CPS_ON(R_C5)) begin
+                `EV(("EV keep %0d %0d", r_slot, cue_cmd));
+                `RET
+            end else begin
+                sw_new<=r_slot;
+                if(fill!=0 && playing) sw_old<=play_slot;
+                sw_kind<=r_kind;
                 stop_why<=W_SWITCH;
                 // Any play row, one-shot or loop, starts from the top (X11).
-                if(lk_q[sw_new][2]) begin
-                    if(!cue_blocked && lk_q[sw_new][1]) begin
-                        if(stop_of(sw_new)==0 || !`CPS_ON(R_X14)) st<=S_STOP;
+                if(r_kind[2]) begin
+                    if(!cue_blocked && r_kind[1]) begin
+                        if(stop_of(r_slot)==0 || !`CPS_ON(R_X14)) st<=S_STOP;
                         else `CALL(S_STOP, S_SWITCH_INJ)
                     end else if(`CPS_ON(R_X11)) begin
-                        st_slot<=sw_new; st_cmd<=cue_cmd; st_kind<=lk_q[sw_new];
+                        st_slot<=r_slot; st_cmd<=cue_cmd; st_kind<=r_kind;
                         `CALL(S_START, S_SWITCH_BLK)
                     end else st<=S_SWITCH_BLK;
                 end else `CALL(S_STOP, S_SWITCH3)
@@ -847,22 +896,25 @@ module cps_contract #(parameter integer SLOTS=6)(
                 else begin
                     failed[sw_old]<=1;
                     `EV(("EV failed %0d", sw_old));
-                    if(effective==sw_old && `CPS_ON(R_X17)) begin
-                        sw_new<=0; `CALL(S_SWITCH, S_IDLE)
-                    end else if(effective==sw_old) begin
+                    if((effective==sw_old || owns) && `CPS_ON(R_X17)) st<=S_FAIL2;
+                    else if(effective==sw_old || owns) begin
                         stop_why<=W_FAILED; `CALL(S_STOP, S_IDLE)
                     end else st<=S_IDLE;
                 end
             end
+            // Without the failed slot: Original, or the choice above the supplement.
+            S_FAIL2: begin sw_new<=effective; `CALL(S_SWITCH, S_IDLE) end
             // ------------------------------------------ device query (D7)
             S_QUERY: begin
                 if(sreq_valid || selected!=applied) begin q_result<=0; st<=S_IDLE; end
-                else if(effective==0) begin q_result<=2; st<=S_IDLE; end
+                else if(effective==0 && fslot==0) begin q_result<=2; st<=S_IDLE; end
                 else begin
-                    cslot<=effective; look_cmd<=q_cue; `CALL(S_LOOK, S_QUERY2)
+                    lslot<=effective; look_cmd<=q_cue; `CALL(S_LOOK, S_QUERY2)
                 end
             end
-            S_QUERY2: begin q_result<=lk_q[cslot][2] ? 2'd3 : 2'd2; st<=S_IDLE; end
+            S_QUERY2: begin
+                q_result<=(`CPS_ON(R_C7) ? r_kind[2] : lk_q[lslot][2]) ? 2'd3 : 2'd2; st<=S_IDLE;
+            end
             // -------------------------------------------------- frames
             S_FRAME: begin
                 if(sreq_valid) begin
@@ -928,6 +980,16 @@ module cps_contract #(parameter integer SLOTS=6)(
             S_LOOK2: begin
                 for(int q=0;q<=SLOTS;q=q+1) lk_q[q]<=lk[q];
                 is_song_q<=is_song;
+                st<=S_LOOK3;
+            end
+            // C3: the asked slot's row decides, unless it leaves or releases
+            // and the supplement's plays.
+            S_LOOK3: begin
+                if(fslot!=0 && lk_q[lslot][2:1]==0 && lk_q[fslot][2] && `CPS_ON(R_C3)) begin
+                    r_slot<=fslot; r_kind<=lk_q[fslot];
+                end else begin
+                    r_slot<=lslot; r_kind<=lk_q[lslot];
+                end
                 `RET
             end
             S_DIV: begin

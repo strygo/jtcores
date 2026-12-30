@@ -44,7 +44,7 @@ module cps_engine20 #(
     // OSD: a pressed soundtrack button (0 = Original).
     input wire osd_select, input wire [2:0] osd_key,
     input wire [3:0] saved_key,       // {saved, key} Main kept for this game (D12)
-    output wire hold, live, output wire [SLOTS:1] present, output wire [2:0] effective,
+    output wire hold, live, output wire [SLOTS:1] present, output wire [2:0] fill, output wire [2:0] effective,
     output wire [1:0] family, output wire [23:0] mailbox_base,
     // 68000 byte writes to the sound area (a level for the whole access).
     input wire game_wr, input wire [23:0] game_addr, input wire [7:0] game_data,
@@ -65,11 +65,12 @@ module cps_engine20 #(
     // The first reason a launcher or slot is out, for the OSD: who is 0
     // (nothing to report), 1-SLOTS (that slot) or 7 (the launcher), with its
     // rule. A launcher for another family reports rule 0.
-    output reg [2:0] status_who, output reg [5:0] status_rule
+    output reg [2:0] status_who, output reg [6:0] status_rule
 );
     // ----------------------------------------------------------- launcher
     wire launched, auto_launch;
-    wire [5:0] reject, companions;
+    wire [6:0] reject;
+    wire [5:0] companions;
     wire [2:0] count;
     wire [95:0] ids;
     wire [15:0] space_id;
@@ -82,7 +83,7 @@ module cps_engine20 #(
         .rom_data(rom_data), .catalog(catalog), .cat_wr(cat_wr), .cat_addr(cat_addr),
         .cat_data(cat_data), .armed(launched), .reject(reject), .family(family), .count(count),
         .auto_launch(auto_launch), .ids(ids), .companions(companions), .space_id(space_id),
-        .mailbox_base(mailbox_base), .set_name(set_name));
+        .mailbox_base(mailbox_base), .set_name(set_name), .fill(fill));
     // A launcher for another board family is ignored: the core stays stock.
     wire armed=launched && FAMILIES[family];
     reg [SLOTS:1] wanted;
@@ -94,14 +95,15 @@ module cps_engine20 #(
     wire [2:0] adm_slot, d_slot, d_page;
     wire [27:0] disk_size, d_size;
     wire [3:0] want_page, d_first, d_end;
-    wire [5:0] adm_rule;
+    wire [6:0] adm_rule;
     wire [31:0] d_page_crc;
     wire booted;
     wire [SLOTS:1] admitted;
     wire [SLOTS*13-1:0] rows_all;
     wire [SLOTS*2-1:0] replay_all;
     wire [SLOTS*16-1:0] stop_all;
-    wire [SLOTS*6-1:0] verbs_all, why_all;
+    wire [SLOTS*6-1:0] verbs_all;
+    wire [SLOTS*7-1:0] why_all;
     wire row_fail, row_ready, fail_wr, stuck;
     wire [127:0] row_raw;
     wire [12:0] row_got;
@@ -138,8 +140,8 @@ module cps_engine20 #(
         if(judged) begin
             if(reject!=0 || !FAMILIES[family]) begin
                 status_who<=7; status_rule<=reject;
-            end else for(w=SLOTS;w>=1;w=w-1) if(why_all[(w-1)*6+:6]!=0) begin
-                status_who<=w[2:0]; status_rule<=why_all[(w-1)*6+:6];
+            end else for(w=SLOTS;w>=1;w=w-1) if(why_all[(w-1)*7+:7]!=0) begin
+                status_who<=w[2:0]; status_rule<=why_all[(w-1)*7+:7];
             end
         end
     end
@@ -162,7 +164,7 @@ module cps_engine20 #(
     cps_pack_admit #(.SLOTS(SLOTS)) u_admit(.clk(clk), .reset(powerup || relaunch),
         .family(family), .set_name(set_name), .space_id(space_id), .mailbox_base(mailbox_base),
         .start(adm_start), .slot(adm_slot), .slot_id(ids[(adm_slot-1)*16+:16]),
-        .companion(companions[adm_slot-1]), .disk_size(disk_size), .disk_large(disk_large),
+        .companion(companions[adm_slot-1]), .supplement(adm_slot==fill), .disk_size(disk_size), .disk_large(disk_large),
         .want(want), .want_page(want_page), .page_begin(page_begin), .beat(beat_admit),
         .addr(sd_addr), .data(sd_data), .page_end(page_end), .done(adm_done), .rule(adm_rule),
         .kt_we(kt_we), .kt_slot(kt_slot), .kt_row(kt_row), .kt_data(kt_data),
@@ -210,7 +212,7 @@ module cps_engine20 #(
     assign present=admitted & ~slot_failed;
     cps_contract #(.SLOTS(SLOTS)) u_contract(.clk(clk), .reset(game_reset || !live), .machine(game_reset && live),
         .ready(live), .family(family), .auto_launch(auto_launch), .count(count),
-        .companions(companions), .mailbox_base(mailbox_base), .admitted(admitted),
+        .companions(companions), .fill(fill), .mailbox_base(mailbox_base), .admitted(admitted),
         .have_host(have_host), .h_cmd_hi(h_cmd_hi), .h_cmd_lo(h_cmd_lo), .h_arg_hi(h_arg_hi),
         .h_arg_lo(h_arg_lo), .h_arg_byte(h_arg_byte), .h_hs(h_hs), .h_pending(h_pending),
         .h_ready(h_ready), .h_law(h_law), .h_c1(h_c1), .h_c2(h_c2), .h_control(h_control),

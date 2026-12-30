@@ -23,14 +23,14 @@
 // (jtframe_mister slices the same layout):
 //   rx = {catalog, cat_wr, cat_addr, cat_data, mounted, size, ack, sd_wr,
 //         sd_addr, sd_data, saved_key[3:0], osd[SLOTS:0]}
-//   tx = {status_rule[5:0], status_who[2:0], !any, rd, lba, blocks,
-//         effective, ~present}
+//   tx = {status_rule[6:0], status_who[2:0], !any, rd, lba, blocks,
+//         effective, ~offered}
 module cps_slot_unit #(
     parameter integer SLOTS=6, BOOT_LIMIT=192000000, READ_LIMIT=768000000,
     // Launcher families this core serves: bit 1 CPS-1, bit 2 CPS-1.5, bit 3 CPS-2.
     parameter [3:0] FAMILIES=4'b1000,
     parameter integer RXW=2+27+8+SLOTS+64+SLOTS+1+14+8+4+SLOTS+1,
-    parameter integer TXW=9+1+SLOTS+32+6+3+SLOTS
+    parameter integer TXW=10+1+SLOTS+32+6+3+SLOTS
 )(
     input wire clk, game_reset, native_ready, paused, frame,
     input wire [RXW-1:0] rx, output wire [TXW-1:0] tx,
@@ -79,10 +79,14 @@ module cps_slot_unit #(
         for(b=SLOTS;b>=0;b=b-1) if(pressed[b]) osd_key=b[2:0];
     end
     wire [2:0] effective, status_who;
-    wire [5:0] status_rule;
-    // Menu mask: absent slots (set hides), the active key for the "*"
-    // entry and the page rows (hidden while no slot is present).
-    assign tx={status_rule,status_who,!(|present),rd,lba,blocks,effective,~present};
+    wire [6:0] status_rule;
+    // Menu mask: absent slots and the supplement (set hides), the active key
+    // for the "*" entry and the page rows (hidden while no slot is offered).
+    wire [2:0] fill;
+    reg [SLOTS:1] offered;
+    integer o;
+    always @* for(o=1;o<=SLOTS;o=o+1) offered[o]=present[o] && o!=fill;
+    assign tx={status_rule,status_who,!(|offered),rd,lba,blocks,effective,~offered};
 
     // QSound: the sound CPU's writes inside the mailbox, and injections.
     wire [1:0] family;
@@ -108,7 +112,7 @@ module cps_slot_unit #(
         .mounted(mounted), .size(size), .ack(ack), .sd_wr(sd_wr), .sd_addr(sd_addr),
         .sd_data(sd_data), .rd(rd), .lba(lba), .blocks(blocks),
         .osd_select(|pressed), .osd_key(osd_key), .saved_key(saved_key), .hold(hold), .live(dynamic_mode),
-        .present(present), .effective(effective), .family(family), .mailbox_base(mailbox_base),
+        .present(present), .fill(fill), .effective(effective), .family(family), .mailbox_base(mailbox_base),
         .game_wr(game_wr), .game_addr(game_addr), .game_data(game_data),
         .gate(gate), .z80_latch(z80_latch),
         .sound_wr(sound_wr), .sound_offset({snd_rel[3:0],1'b1}), .sound_data(snd_wd),
