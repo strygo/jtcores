@@ -30,45 +30,53 @@ module cps_osd_status #(parameter integer WIDTH=24)(
     input wire [6:0] idx, output wire [7:0] chr
 );
 `include "cps_rules.svh"
-    // Rule names: a letter and up to two digits.
-    function automatic [23:0] name(input [6:0] r);
-        reg [7:0] c, tens, ones; reg [6:0] n;
-        begin
-            if(r>=R_L1 && r<=R_L11)      begin c="L"; n=r-R_L1+1; end
-            else if(r==R_P1)             begin c="P"; n=1; end
-            else if(r>=R_P4 && r<=R_P9)  begin c="P"; n=r-R_P4+4; end
-            else if(r==R_S1 || r==R_S2)  begin c="S"; n=r-R_S1+1; end
-            else if(r==R_S4)             begin c="S"; n=4; end
-            else if(r>=R_M1 && r<=R_M7)  begin c="M"; n=r-R_M1+1; end
-            else if(r==R_B1 || r==R_B2)  begin c="B"; n=r-R_B1+1; end
-            else if(r==R_B4 || r==R_B5)  begin c="B"; n=r-R_B4+4; end
-            else if(r==R_R1)             begin c="R"; n=1; end
-            else if(r>=R_X1 && r<=R_X17) begin c="X"; n=r-R_X1+1; end
-            else if(r==R_F1)             begin c="F"; n=1; end
-            else if(r==R_V1)             begin c="V"; n=1; end
-            else if(r>=R_D1 && r<=R_D10) begin c="D"; n=r-R_D1+1; end
-            else if(r>=R_C1 && r<=R_C9)  begin c="C"; n=r-R_C1+1; end
-            else                         begin c="?"; n=0; end
-            tens = 8'd48 + {1'd0, n/7'd10};
-            ones = 8'd48 + {1'd0, n%7'd10};
-            name = n>=7'd10 ? {c, tens, ones} : {c, ones, " "};
-        end
-    endfunction
+    // The page is read character by character, so the text may follow the
+    // report by a few clocks: the inputs, then the rule's letter and number,
+    // then its characters are registered.
+    reg [2:0] who_q=0, who_n=0;
+    reg [6:0] rule_q=0;
+    // Rule names: a letter and a number up to 19.
+    reg [7:0] c, letter=" "; reg [4:0] n, number=0;
+    reg none=0, unread=0;
+    always @* begin
+        if(rule_q>=R_L1 && rule_q<=R_L11)        begin c="L"; n=rule_q-R_L1+1; end
+        else if(rule_q==R_P1)                    begin c="P"; n=1; end
+        else if(rule_q>=R_P4 && rule_q<=R_P9)    begin c="P"; n=rule_q-R_P4+4; end
+        else if(rule_q==R_S1 || rule_q==R_S2)    begin c="S"; n=rule_q-R_S1+1; end
+        else if(rule_q==R_S4)                    begin c="S"; n=4; end
+        else if(rule_q>=R_M1 && rule_q<=R_M7)    begin c="M"; n=rule_q-R_M1+1; end
+        else if(rule_q==R_B1 || rule_q==R_B2)    begin c="B"; n=rule_q-R_B1+1; end
+        else if(rule_q==R_B4 || rule_q==R_B5)    begin c="B"; n=rule_q-R_B4+4; end
+        else if(rule_q==R_R1)                    begin c="R"; n=1; end
+        else if(rule_q>=R_X1 && rule_q<=R_X17)   begin c="X"; n=rule_q-R_X1+1; end
+        else if(rule_q==R_F1)                    begin c="F"; n=1; end
+        else if(rule_q==R_V1)                    begin c="V"; n=1; end
+        else if(rule_q>=R_D1 && rule_q<=R_D10)   begin c="D"; n=rule_q-R_D1+1; end
+        else if(rule_q>=R_C1 && rule_q<=R_C9)    begin c="C"; n=rule_q-R_C1+1; end
+        else                                     begin c="?"; n=0; end
+    end
+    always @(posedge clk) begin
+        who_q<=who; rule_q<=rule;
+        who_n<=who_q; letter<=c; number<=n; none<=rule_q==0; unread<=rule_q==63;
+    end
+    wire two=number>=10;
+    wire [3:0] ones=number[3:0]-(two ? 4'd10 : 4'd0);
+    wire [23:0] name=two ? {letter, "1", 4'h3, ones} : {letter, 4'h3, ones, " "};
 
     reg [7:0] text[0:WIDTH-1];
     integer i;
     always @(posedge clk) begin
         for(i=0;i<WIDTH;i=i+1) text[i]<=" ";
-        if(who==7) begin
+        if(who_n==7) begin
             {text[0],text[1],text[2],text[3],text[4],text[5],text[6],text[7],text[8]}<="Launcher:";
             // B6 has no 6-bit code: the RTL reports it as rule 0.
-            {text[10],text[11],text[12]}<=rule==0 ? "B6 " : name(rule);
-        end else if(who!=0) begin
-            {text[0],text[1],text[2],text[3],text[4],text[5],text[6]}<={"Pack ",8'd48+{5'd0,who},":"};
-            if(rule==63)
+            {text[10],text[11],text[12]}<=none ? "B6 " : name;
+        end else if(who_n!=0) begin
+            {text[0],text[1],text[2],text[3],text[4],text[5],text[6]}<={"Pack ",8'd48+{5'd0,who_n},":"};
+            if(unread)
                 {text[8],text[9],text[10],text[11],text[12],text[13],text[14],text[15],text[16],
                  text[17]}<="read error";
-            else {text[8],text[9],text[10]}<=name(rule);
+            else {text[8],text[9],text[10]}<=name;
         end
     end
     assign chr=idx<WIDTH ? text[idx] : " ";
