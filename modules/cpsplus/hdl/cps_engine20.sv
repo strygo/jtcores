@@ -79,8 +79,8 @@ module cps_engine20 #(
     reg downloading;
     always @(posedge clk) downloading<=catalog;
     wire relaunch=fresh || (catalog && !downloading);
-    cps_launch20 u_launch(.clk(clk), .reset(powerup), .rom_wr(rom_wr), .rom_addr(rom_addr),
-        .rom_data(rom_data), .catalog(catalog), .cat_wr(cat_wr), .cat_addr(cat_addr),
+    cps_launch20 u_launch(.clk(clk), .reset(powerup), .rom_wr(rom_wr),
+        .catalog(catalog), .cat_wr(cat_wr), .cat_addr(cat_addr),
         .cat_data(cat_data), .armed(launched), .reject(reject), .family(family), .count(count),
         .auto_launch(auto_launch), .ids(ids), .companions(companions), .space_id(space_id),
         .mailbox_base(mailbox_base), .set_name(set_name), .fill(fill));

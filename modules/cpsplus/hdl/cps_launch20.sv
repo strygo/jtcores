@@ -16,13 +16,15 @@
     Date: 17-12-2026 */
 
 // CPS+ 2.0 launcher descriptor (CPSM version 0x20, 64 bytes on IOCTL 6).
-// Rules L1-L11 of cpsplus/CONTRACT_2_0.md, first failure reported, and C1
+// Rules L1-L10 of cpsplus/CONTRACT_2_0.md, first failure reported, and C1
 // of cpsplus/SUPPLEMENT_CONTRACT.md: slot flag 2 marks the supplement. The
-// image size and CRC32 (L11) cover the assembled ROM download (index 0).
-// A new ROM download or descriptor clears the launcher until checked.
+// descriptor's image size and CRC32 (0x20, 0x24) are for kit builders (L11):
+// the core doesn't compare them with the ROM download, so soundtracks play
+// with any ROM. A new ROM download or descriptor clears the launcher until
+// a descriptor is checked.
 module cps_launch20(
     input wire clk, reset,
-    input wire rom_wr, input wire [26:0] rom_addr, input wire [7:0] rom_data,
+    input wire rom_wr,
     input wire catalog, cat_wr, input wire [26:0] cat_addr, input wire [7:0] cat_data,
     output reg armed, output reg [6:0] reject,
     output reg [1:0] family, output reg [2:0] count, output reg auto_launch,
@@ -41,9 +43,8 @@ module cps_launch20(
     endfunction
     reg [511:0] d;
     reg [6:0] n_bytes;
-    reg [31:0] desc_crc, image_crc;
-    reg [27:0] image_n;
-    reg image_bad, desc_bad, sending;
+    reg [31:0] desc_crc;
+    reg desc_bad, sending;
     function automatic [7:0] b(input integer at); b=d[at*8+:8]; endfunction
     function automatic [15:0] w(input integer at); w={d[at*8+8+:8],d[at*8+:8]}; endfunction
     function automatic [31:0] l(input integer at); l={w(at+2),w(at)}; endfunction
@@ -105,8 +106,7 @@ module cps_launch20(
         `CPS_ON(R_L7) && (|flags[7:2] || flags[1]!=(space!=0)) ? R_L7 :
         `CPS_ON(R_L8) && base!=0 && (base<lo || base>hi || base[0]) ? R_L8 :
         `CPS_ON(R_L9) && !l9 ? R_L9 :
-        `CPS_ON(R_L10) && l(56)!=0 ? R_L10 :
-        `CPS_ON(R_L11) && (image_bad || {4'd0,image_n}!=l(32) || ~image_crc!=l(36)) ? R_L11 : R_NONE;
+        `CPS_ON(R_L10) && l(56)!=0 ? R_L10 : R_NONE;
     // The descriptor's fields, registered: they settle a clock after its
     // last byte, before armed rises, and stay fixed while it is armed.
     integer k;
@@ -124,19 +124,9 @@ module cps_launch20(
     always @(posedge clk) begin
         sending<=catalog;
         if(reset) begin
-            // No image yet matches an empty one (size 0, CRC 0).
-            armed<=0; reject<=R_L1; n_bytes<=0; desc_bad<=1; image_bad<=0;
-            image_n<=0; image_crc<='1; sending<=0;
+            armed<=0; reject<=R_L1; n_bytes<=0; desc_bad<=1; sending<=0;
         end else begin
-            if(rom_wr) begin
-                armed<=0;
-                if(rom_addr==0) begin
-                    image_n<=1; image_bad<=0; image_crc<=crc(32'hffffffff,rom_data);
-                end else begin
-                    if(rom_addr!={1'b0,image_n} || &image_n) image_bad<=1;
-                    image_n<=image_n+1'b1; image_crc<=crc(image_crc,rom_data);
-                end
-            end
+            if(rom_wr) armed<=0;
             if(catalog && !sending) begin
                 armed<=0; n_bytes<=0; desc_bad<=0; desc_crc<='1;
             end
